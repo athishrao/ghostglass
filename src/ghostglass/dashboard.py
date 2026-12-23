@@ -3,13 +3,7 @@
 
 from __future__ import annotations
 
-DASHBOARD_HTML = """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GhostGlass — Local Redaction Dashboard</title>
-  <style>
+_SHARED_CSS = """
     :root {
       color-scheme: light dark;
       --bg: #f4f4f2; --surface: #fcfcfb; --sunken: #efefec;
@@ -46,15 +40,50 @@ DASHBOARD_HTML = """<!doctype html>
     .btn, .toggle {
       font: inherit; font-size: 0.8rem; color: var(--ink); background: var(--surface);
       border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 12px; cursor: pointer;
+      text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
     }
     .btn:hover { background: var(--sunken); }
-    .toggle { display: inline-flex; align-items: center; gap: 6px; }
+    .btn-primary { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+    .btn-primary:hover { opacity: 0.88; background: var(--ink); }
     :focus-visible { outline: 2px solid var(--data); outline-offset: 2px; }
 
     .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
       padding: 16px 18px; margin-bottom: 14px; min-width: 0; }
     .card-header { margin-bottom: 12px; }
+    .empty { padding: 22px 12px; text-align: center; color: var(--ink-3); }
+    .hidden { display: none !important; }
+"""
 
+_SHARED_JS = """
+    const escapeHtml = (s) =>
+      String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const LABELS = {
+      AWS_KEY: "AWS key", OPENAI_KEY: "OpenAI key", ANTHROPIC_KEY: "Anthropic key",
+      GITHUB_TOKEN: "GitHub token", STRIPE_KEY: "Stripe key", SLACK_TOKEN: "Slack token",
+      GCP_KEY: "Google key", PRIVATE_KEY: "Private key", AUTH_TOKEN: "Auth token",
+      URL_CREDENTIAL: "Password in URL", GENERIC_SECRET: "Password or secret",
+      CREDIT_CARD: "Card number", EMAIL: "Email address", PHONE: "Phone number", SSN: "SSN",
+      DENY_KEYWORD: "Blocked keyword",
+    };
+    const label = (cat) => LABELS[cat] || cat;
+"""
+
+DASHBOARD_HTML = (
+    """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GhostGlass — Local Redaction Dashboard</title>
+  <style>
+"""
+    + _SHARED_CSS
+    + """
     .status { display: flex; gap: 14px; align-items: flex-start; border-left: 4px solid var(--line-2); }
     .status[data-level="good"] { border-left-color: var(--good); }
     .status[data-level="warn"] { border-left-color: var(--warn); }
@@ -88,27 +117,6 @@ DASHBOARD_HTML = """<!doctype html>
     .bar-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .bar-fill { height: 10px; background: var(--data); border-radius: 0 4px 4px 0; }
     .bar-count { text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-    .empty { padding: 22px 12px; text-align: center; color: var(--ink-3); }
-
-    .dropzone { border: 1.5px dashed var(--line-2); border-radius: 10px; padding: 20px;
-      text-align: center; cursor: pointer; background: var(--sunken); }
-    .dropzone.dragover { border-color: var(--data); }
-    .dropzone strong { display: block; }
-    .lab-status { margin-top: 10px; min-height: 20px; color: var(--ink-2); font-size: 0.82rem; }
-    .tag-row { display: flex; flex-wrap: wrap; gap: 6px; }
-    .tag { font: 0.72rem var(--mono); padding: 2px 8px; border-radius: 4px;
-      background: var(--ink); color: var(--surface); }
-    .tag-safe { background: none; color: var(--good); border: 1px solid var(--good); }
-
-    .hidden { display: none !important; }
-    .compare { position: relative; margin-top: 12px; border: 1px solid var(--line);
-      border-radius: 8px; overflow: hidden; }
-    .compare img { display: block; width: 100%; height: auto; }
-    .compare #redImg { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--wipe, 0%)); }
-    .compare-divider { position: absolute; top: 0; bottom: 0; left: var(--wipe, 0%); width: 2px;
-      margin-left: -1px; background: var(--data); }
-    .compare-controls { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-    .compare-controls input { flex: 1; accent-color: var(--data); }
 
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
@@ -134,6 +142,7 @@ DASHBOARD_HTML = """<!doctype html>
       <div class="controls">
         <label class="toggle"><input type="checkbox" id="autoRefresh" checked /> Refresh every 5s</label>
         <button class="btn" id="refreshBtn" type="button">Refresh now</button>
+        <a class="btn btn-primary" href="/dashboard/preview">Preview redaction</a>
       </div>
     </header>
 
@@ -168,32 +177,6 @@ DASHBOARD_HTML = """<!doctype html>
     </section>
 
     <section class="card">
-      <div class="card-header"><h2>Try a screenshot</h2>
-        <span class="card-meta">Check what the model would see before you trust it</span></div>
-      <div class="dropzone" id="dropzone" role="button" tabindex="0">
-        <strong>Drop a screenshot here, or click to choose one</strong>
-        <span class="muted">PNG, JPEG or WEBP</span>
-        <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" hidden />
-      </div>
-      <div class="lab-status" id="labStatus" aria-live="polite"></div>
-      <div class="tag-row" id="labTags"></div>
-      <div id="previewGrid" class="hidden">
-        <div class="compare" id="compare">
-          <img id="origImg" alt="Original screenshot" />
-          <img id="redImg" alt="Redacted screenshot" />
-          <div class="compare-divider"></div>
-        </div>
-        <div class="compare-controls muted">
-          <span>Redacted</span>
-          <input type="range" id="wipe" min="0" max="100" value="0"
-                 aria-label="Reveal the original from the left" />
-          <span>Original</span>
-          <a class="btn" id="downloadLink" download="redacted">Download redacted</a>
-        </div>
-      </div>
-    </section>
-
-    <section class="card">
       <div class="card-header"><h2>Recent events</h2>
         <span class="card-meta" id="lastUpdated">Waiting for data…</span></div>
       <div class="table-wrap">
@@ -208,28 +191,14 @@ DASHBOARD_HTML = """<!doctype html>
   </div>
 
   <script>
+"""
+    + _SHARED_JS
+    + """
     const fmtTime = (iso) => {
       if (!iso) return "—";
       const d = new Date(iso);
       return Number.isNaN(d.getTime()) ? iso : d.toISOString().replace("T", " ").slice(0, 19);
     };
-
-    const escapeHtml = (s) =>
-      String(s ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-
-    const LABELS = {
-      AWS_KEY: "AWS key", OPENAI_KEY: "OpenAI key", ANTHROPIC_KEY: "Anthropic key",
-      GITHUB_TOKEN: "GitHub token", STRIPE_KEY: "Stripe key", SLACK_TOKEN: "Slack token",
-      GCP_KEY: "Google key", PRIVATE_KEY: "Private key", AUTH_TOKEN: "Auth token",
-      URL_CREDENTIAL: "Password in URL", GENERIC_SECRET: "Password or secret",
-      CREDIT_CARD: "Card number", EMAIL: "Email address", PHONE: "Phone number", SSN: "SSN",
-      DENY_KEYWORD: "Blocked keyword",
-    };
-    const label = (cat) => LABELS[cat] || cat;
 
     function renderBars(byCategory) {
       const entries = Object.entries(byCategory || {}).sort((a, b) => b[1] - a[1]);
@@ -353,7 +322,93 @@ DASHBOARD_HTML = """<!doctype html>
       }
     }
 
-    // Local image lab
+    document.getElementById("refreshBtn").addEventListener("click", loadStats);
+    const autoBox = document.getElementById("autoRefresh");
+    setInterval(() => {
+      if (autoBox.checked) loadStats();
+    }, 5000);
+
+    loadStats();
+  </script>
+</body>
+</html>
+"""
+)
+
+PREVIEW_HTML = (
+    """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GhostGlass — Preview Redaction</title>
+  <style>
+"""
+    + _SHARED_CSS
+    + """
+    .dropzone { border: 1.5px dashed var(--line-2); border-radius: 10px; padding: 28px 20px;
+      text-align: center; cursor: pointer; background: var(--sunken); }
+    .dropzone.dragover { border-color: var(--data); }
+    .dropzone strong { display: block; }
+    .lab-status { margin-top: 10px; min-height: 20px; color: var(--ink-2); font-size: 0.82rem; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .tag { font: 0.72rem var(--mono); padding: 2px 8px; border-radius: 4px;
+      background: var(--ink); color: var(--surface); }
+    .tag-safe { background: none; color: var(--good); border: 1px solid var(--good); }
+
+    .compare { position: relative; margin-top: 12px; border: 1px solid var(--line);
+      border-radius: 8px; overflow: hidden; }
+    .compare img { display: block; width: 100%; height: auto; }
+    .compare #redImg { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--wipe, 0%)); }
+    .compare-divider { position: absolute; top: 0; bottom: 0; left: var(--wipe, 0%); width: 2px;
+      margin-left: -1px; background: var(--data); }
+    .compare-controls { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+    .compare-controls input { flex: 1; accent-color: var(--data); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div>
+        <h1><span class="brand-bar" aria-hidden="true"></span>Preview redaction</h1>
+        <span class="muted">Runs locally on this machine. Nothing is logged or sent upstream.</span>
+      </div>
+      <div class="controls">
+        <a class="btn" href="/dashboard">&larr; Back to dashboard</a>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="card-header"><h2>Check a screenshot</h2>
+        <span class="card-meta">See what the model would receive before you trust it</span></div>
+      <div class="dropzone" id="dropzone" role="button" tabindex="0">
+        <strong>Drop a screenshot here, or click to choose one</strong>
+        <span class="muted">PNG, JPEG or WEBP</span>
+        <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" hidden />
+      </div>
+      <div class="lab-status" id="labStatus" aria-live="polite"></div>
+      <div class="tag-row" id="labTags"></div>
+      <div id="previewGrid" class="hidden">
+        <div class="compare" id="compare">
+          <img id="origImg" alt="Original screenshot" />
+          <img id="redImg" alt="Redacted screenshot" />
+          <div class="compare-divider"></div>
+        </div>
+        <div class="compare-controls muted">
+          <span>Redacted</span>
+          <input type="range" id="wipe" min="0" max="100" value="0"
+                 aria-label="Reveal the original from the left" />
+          <span>Original</span>
+          <a class="btn" id="downloadLink" download="redacted">Download redacted</a>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+"""
+    + _SHARED_JS
+    + """
     const dropzone = document.getElementById("dropzone");
     const fileInput = document.getElementById("fileInput");
     const labStatus = document.getElementById("labStatus");
@@ -437,15 +492,8 @@ DASHBOARD_HTML = """<!doctype html>
       dropzone.classList.remove("dragover");
       testImageFile(e.dataTransfer?.files?.[0]);
     });
-
-    document.getElementById("refreshBtn").addEventListener("click", loadStats);
-    const autoBox = document.getElementById("autoRefresh");
-    setInterval(() => {
-      if (autoBox.checked) loadStats();
-    }, 5000);
-
-    loadStats();
   </script>
 </body>
 </html>
 """
+)

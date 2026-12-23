@@ -18,7 +18,7 @@ from starlette.background import BackgroundTask
 from ghostglass import __version__
 from ghostglass.audit import AuditLogger, empty_summary
 from ghostglass.config import GhostGlassConfig
-from ghostglass.dashboard import DASHBOARD_HTML
+from ghostglass.dashboard import DASHBOARD_HTML, PREVIEW_HTML
 from ghostglass.detector import SecretDetector
 from ghostglass.image_redactor import ImageRedactor, RedactionError
 from ghostglass.ocr.base import OCRBackend
@@ -130,6 +130,10 @@ def create_app(
     @app.get("/dashboard", response_class=HTMLResponse)
     async def dashboard_page() -> HTMLResponse:
         return HTMLResponse(content=DASHBOARD_HTML)
+
+    @app.get("/dashboard/preview", response_class=HTMLResponse)
+    async def dashboard_preview_page() -> HTMLResponse:
+        return HTMLResponse(content=PREVIEW_HTML)
 
     @app.get("/api/dashboard/stats")
     async def dashboard_stats() -> JSONResponse:

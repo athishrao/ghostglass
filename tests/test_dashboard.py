@@ -82,7 +82,16 @@ async def test_dashboard_html_and_stats_and_test_image(tmp_path: Path) -> None:
             assert html_resp.status_code == 200
             assert "text/html" in html_resp.headers["content-type"]
             assert "GhostGlass" in html_resp.text
+            assert 'href="/dashboard/preview"' in html_resp.text
+            assert "dropzone" not in html_resp.text
             assert "https://" not in html_resp.text  # Strictly zero external deps/CDNs
+
+            preview_resp = await client.get("/dashboard/preview")
+            assert preview_resp.status_code == 200
+            assert "text/html" in preview_resp.headers["content-type"]
+            assert 'href="/dashboard"' in preview_resp.text
+            assert "dropzone" in preview_resp.text
+            assert "https://" not in preview_resp.text  # Strictly zero external deps/CDNs
 
             stats_resp = await client.get("/api/dashboard/stats")
             assert stats_resp.status_code == 200
