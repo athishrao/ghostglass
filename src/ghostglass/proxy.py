@@ -10,12 +10,13 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from ghostglass import __version__
 from ghostglass.audit import AuditLogger
 from ghostglass.config import GhostGlassConfig
+from ghostglass.dashboard import DASHBOARD_HTML
 from ghostglass.detector import SecretDetector
 from ghostglass.image_redactor import ImageRedactor, RedactionError
 from ghostglass.ocr.base import OCRBackend
@@ -88,6 +89,8 @@ def create_app(
     config: GhostGlassConfig | None = None,
     *,
     process_request: RedactionHook | None = None,
+    audit_logger: AuditLogger | None = None,
+    image_redactor: ImageRedactor | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     """Build the GhostGlass FastAPI application.
@@ -118,6 +121,76 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
+
+    @app.get("/dashboard", response_class=HTMLResponse)
+    async def dashboard_page() -> HTMLResponse:
+        return HTMLResponse(content=DASHBOARD_HTML)
+
+    @app.get("/api/dashboard/stats")
+    async def dashboard_stats() -> JSONResponse:
+        if audit_logger is None:
+            return JSONResponse(
+                {
+                    "summary": {
+                        "total_events": 0,
+                        "redactions_today": 0,
+                        "by_category": {},
+                        "avg_latency_ms": 0.0,
+                        "cache_hit_rate": 0.0,
+                    },
+                    "recent_events": [],
+                }
+            )
+        return JSONResponse(
+            {
+                "summary": audit_logger.summarize(),
+                "recent_events": audit_logger.recent_events(limit=25),
+            }
+        )
+
+    @app.post("/api/dashboard/test-image")
+    async def dashboard_test_image(request: Request) -> JSONResponse:
+        if image_redactor is None:
+            return JSONResponse(
+                status_code=503,
+                content={"error": {"message": "Image redactor is not enabled on this proxy"}},
+            )
+        try:
+            body = await request.json()
+        except ValueError:
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": "Invalid JSON body"}},
+            )
+        b64_data = body.get("image_base64")
+        media_type = body.get("media_type")
+        if not isinstance(b64_data, str) or not b64_data:
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": "Missing image_base64 field"}},
+            )
+        try:
+            redacted_b64, result = image_redactor.redact_base64(
+                b64_data,
+                media_type_hint=media_type if isinstance(media_type, str) else None,
+            )
+        except RedactionError as exc:
+            logger.warning("Dashboard test-image failed (%s)", type(exc).__name__)
+            return JSONResponse(
+                status_code=422,
+                content={"error": {"message": "Failed to redact image"}},
+            )
+        return JSONResponse(
+            {
+                "redacted_base64": redacted_b64,
+                "media_type": result.media_type,
+                "width": result.width,
+                "height": result.height,
+                "latency_ms": round(result.latency_ms, 2),
+                "cache_hit": result.cache_hit,
+                "boxes": [{"category": b.category, "bbox": list(b.bbox)} for b in result.boxes],
+            }
+        )
 
     async def _forward(request: Request, route_path: str) -> Response:
         try:
@@ -275,4 +348,10 @@ def build_wired_app(
         audit.record_events(result.events)
         return result.payload
 
-    return create_app(cfg, process_request=_hook, transport=transport)
+    return create_app(
+        cfg,
+        process_request=_hook,
+        audit_logger=audit,
+        image_redactor=image_redactor,
+        transport=transport,
+    )

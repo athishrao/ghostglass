@@ -67,3 +67,11 @@ This file is the live trail of work done so any agent (or future session) can pi
 - Added `scripts/install.sh` (auto-detects Python 3.11+, creates `.venv`, installs package with `ghostglass` CLI script, compiles `bin/vision_worker` on macOS, creates `config.yaml` if missing).
 - Updated `src/ghostglass/cli.py` to auto-detect `./config.yaml` when `--config` is omitted.
 - Updated `README.md` Quickstart to two commands (`./scripts/install.sh` + `.venv/bin/ghostglass serve`), with manual steps collapsed under `<details>`.
+
+### 2026-12-22 — Zero-Dependency Local Dashboard
+- Initialized git repo (baseline commit `054c9fa` for v0.1 + install script).
+- Added `AuditLogger.recent_events(limit=25)` in `src/ghostglass/audit.py` (SQLite & JSONL, newest-first metadata-only records).
+- Added `src/ghostglass/dashboard.py` — self-contained HTML/CSS/JS dashboard (`Zero-Cloud Local`, no CDN/external assets) with KPI cards, category bar chart, auto-refresh toggle, metadata-only recent events table, and drag-and-drop **Local Redaction Lab** (before/after preview preserving exact `W×H`).
+- Mounted `GET /dashboard`, `GET /api/dashboard/stats`, and `POST /api/dashboard/test-image` in `src/ghostglass/proxy.py`.
+- Added `tests/test_dashboard.py` and updated `README.md`.
+- Verified: `.venv/bin/ruff check src tests scripts` clean, `.venv/bin/pytest -v` → **30 passed in 0.77s**.

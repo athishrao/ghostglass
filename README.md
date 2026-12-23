@@ -11,7 +11,7 @@ One-command install (sets up `.venv`, compiles the native macOS Vision worker, a
 .venv/bin/ghostglass serve
 ```
 
-Verify redaction on a screenshot before pointing an agent at it:
+Verify redaction visually at **`http://127.0.0.1:8080/dashboard`** (zero-dependency local dashboard with live stats, category breakdown, recent metadata-only events, and a drag-and-drop image test lab), or from the CLI:
 
 ```bash
 .venv/bin/ghostglass test fixtures/terminal_dark_1x.png --out /tmp/redacted.png --record-audit
