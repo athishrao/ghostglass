@@ -169,3 +169,63 @@ def test_private_key_block_is_painted_across_lines() -> None:
         _line("Submit Order", 4),
     ]
     assert _boxed_rows(lines) == {0, 1, 2, 3}
+
+
+def _encoded(mode: str, fmt: str, **save: object) -> bytes:
+    buf = io.BytesIO()
+    Image.new(mode, (800, 400)).save(buf, fmt, **save)
+    return buf.getvalue()
+
+
+def _full_palette_png() -> bytes:
+    img = Image.new("P", (800, 400))
+    img.putpalette([v for i in range(256) for v in (i, i, i)])
+    img.putdata([i % 256 for i in range(800 * 400)])
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        _full_palette_png(),
+        _encoded("LA", "PNG"),
+        _encoded("I;16", "PNG"),
+        _encoded("1", "PNG"),
+        _encoded("CMYK", "JPEG"),
+        _encoded("P", "GIF"),
+    ],
+    ids=["palette", "la", "i16", "bilevel", "cmyk", "gif"],
+)
+def test_every_image_mode_can_be_redacted_and_is_labelled_correctly(raw: bytes) -> None:
+    ocr = _FakeOCRBackend([_line("ops@example.com", 0)])
+    hint = Image.MIME[Image.open(io.BytesIO(raw)).format]
+    result = ImageRedactor(ocr).redact_bytes(raw, media_type_hint=hint)
+    with Image.open(io.BytesIO(result.image_bytes)) as out:
+        assert Image.MIME[out.format] == result.media_type
+    assert result.boxes
+
+
+def test_animated_image_is_blocked() -> None:
+    buf = io.BytesIO()
+    Image.new("RGB", (80, 40), "white").save(
+        buf, "GIF", save_all=True, append_images=[Image.new("RGB", (80, 40), "red")]
+    )
+    with pytest.raises(RedactionError):
+        ImageRedactor(_FakeOCRBackend([])).redact_bytes(buf.getvalue())
+
+
+def test_rotated_png_is_ocred_in_the_same_orientation_it_is_painted() -> None:
+    seen: list[tuple[int, int]] = []
+
+    class _SizeSpy(_FakeOCRBackend):
+        def recognize(self, image_bytes: bytes, **kwargs: object) -> OCRResult:
+            with Image.open(io.BytesIO(image_bytes)) as img:
+                seen.append(img.size)
+            return OCRResult(width=1, height=1, lines=[], latency_ms=1.0)
+
+    exif = Image.Exif()
+    exif[0x0112] = 6  # rotate 90 degrees to display
+    ImageRedactor(_SizeSpy([])).redact_bytes(_encoded("RGB", "PNG", exif=exif.tobytes()))
+    assert seen == [(400, 800)]

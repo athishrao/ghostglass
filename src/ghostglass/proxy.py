@@ -334,6 +334,7 @@ def build_wired_app(
         text_enabled=cfg.redaction.text_enabled,
         image_enabled=cfg.redaction.image_enabled,
         remote_image_policy=cfg.redaction.remote_image_policy,
+        on_error=cfg.redaction.on_error,
     )
 
     audit = audit_logger or AuditLogger(
@@ -345,7 +346,11 @@ def build_wired_app(
 
     async def _hook(path: str, payload: dict[str, Any]) -> dict[str, Any]:
         result = walker.process(path, payload)
-        audit.record_events(result.events)
+        try:
+            audit.record_events(result.events)
+        except Exception as exc:
+            # A logging failure must not discard a successful redaction.
+            logger.error("Audit write failed (%s)", type(exc).__name__)
         return result.payload
 
     return create_app(

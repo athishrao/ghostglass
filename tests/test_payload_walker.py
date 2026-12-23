@@ -231,3 +231,51 @@ def test_opaque_fields_are_left_untouched() -> None:
     payload = {"messages": [{"role": "assistant", "content": [thinking]}]}
     res = _make_walker("clean").process("/v1/messages", payload)
     assert res.payload == payload
+
+
+def _image_url_payload(url: str) -> dict:
+    return {"messages": [{"content": [{"type": "image_url", "image_url": {"url": url}}]}]}
+
+
+@pytest.mark.parametrize(
+    "prefix", ["data:image/png;name=a.png;base64,", "DATA:image/png;base64,", "data:;base64,"]
+)
+def test_unusual_data_uris_are_still_redacted(prefix: str) -> None:
+    url = prefix + _png_b64()
+    res = _make_walker(_AWS).process("/v1/chat/completions", _image_url_payload(url))
+    assert res.payload["messages"][0]["content"][0]["image_url"]["url"] != url
+
+
+@pytest.mark.parametrize(
+    "url", ["HTTPS://example.com/a.png", "file:///tmp/a.png", "data:image/png,raw"]
+)
+def test_image_urls_that_cannot_be_inspected_are_blocked(url: str) -> None:
+    with pytest.raises(RedactionError):
+        _make_walker("clean").process("/v1/chat/completions", _image_url_payload(url))
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGk="}},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}},
+    ],
+)
+def test_images_are_blocked_when_there_is_no_ocr_backend(block: dict) -> None:
+    walker = PayloadWalker(text_scrubber=TextScrubber(SecretDetector()), image_redactor=None)
+    with pytest.raises(RedactionError):
+        walker.process("/v1/messages", {"messages": [{"content": [block]}]})
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                        "data": "aGk="}},
+        {"type": "input_file", "file_data": "data:application/pdf;base64,aGk="},
+        {"type": "input_audio", "input_audio": {"data": "aGk=", "format": "wav"}},
+    ],
+)
+def test_content_that_cannot_be_inspected_is_blocked(block: dict) -> None:
+    with pytest.raises(RedactionError):
+        _make_walker("clean").process("/v1/messages", {"messages": [{"content": [block]}]})

@@ -150,6 +150,17 @@ def _load_label_font(height_px: int) -> ImageFont.ImageFont | ImageFont.FreeType
     return ImageFont.load_default()
 
 
+def _paintable(img: Image.Image) -> Image.Image:
+    """Convert to a mode that can be drawn on, OCR'd as PNG, and saved in any output format."""
+    if img.mode in {"RGB", "RGBA", "L"}:
+        return img
+    if img.mode.startswith("I"):  # 16-bit grayscale
+        return img.point(lambda value: value * (1 / 256)).convert("L")
+    if img.mode in {"LA", "PA"} or "transparency" in img.info:
+        return img.convert("RGBA")
+    return img.convert("L" if img.mode == "1" else "RGB")
+
+
 def _paint_boxes(img: Image.Image, boxes: list[RedactedBox]) -> Image.Image:
     out = img.copy()
     draw = ImageDraw.Draw(out)
@@ -244,7 +255,10 @@ class ImageRedactor:
         try:
             with Image.open(io.BytesIO(raw_bytes)) as opened:
                 source_format = opened.format
-                normalized_img = ImageOps.exif_transpose(opened)
+                if getattr(opened, "n_frames", 1) > 1:
+                    raise ValueError("animated images cannot be inspected")
+                rotated = opened.getexif().get(0x0112, 1) != 1
+                normalized_img = _paintable(ImageOps.exif_transpose(opened))
                 normalized_img.load()
         except Exception as exc:
             if self.on_error == "passthrough":
@@ -265,7 +279,8 @@ class ImageRedactor:
         width, height = normalized_img.size
 
         # Feed EXIF-normalized PNG bytes to OCR so pixel coords align with Pillow.
-        ocr_input = raw_bytes if source_format == "PNG" else _encode_image(normalized_img, "PNG")
+        reuse_raw = source_format == "PNG" and not rotated
+        ocr_input = raw_bytes if reuse_raw else _encode_image(normalized_img, "PNG")
         try:
             ocr_result = self.ocr_backend.recognize(
                 ocr_input,
@@ -303,6 +318,8 @@ class ImageRedactor:
         if merged_boxes:
             redacted_img = _paint_boxes(normalized_img, merged_boxes)
             output_bytes = _encode_image(redacted_img, target_format)
+            # The output format can differ from the input's (GIF becomes PNG).
+            media_type = default_media_type
         else:
             output_bytes = raw_bytes
 

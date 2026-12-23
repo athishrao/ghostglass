@@ -178,3 +178,33 @@ async def test_e2e_remote_url_blocked_returns_422(tmp_path: Path) -> None:
                 },
             )
     assert resp.status_code == 422
+
+
+async def test_audit_failure_never_forwards_the_original_request() -> None:
+    class _BrokenAudit:
+        def record_events(self, events: object) -> None:
+            raise OSError("disk full")
+
+    sent: list[bytes] = []
+
+    async def upstream(request: httpx.Request) -> httpx.Response:
+        sent.append(request.content)
+        return httpx.Response(200, json={})
+
+    cfg = GhostGlassConfig.model_validate(
+        {"redaction": {"on_error": "passthrough"}, "audit": {"enabled": False}}
+    )
+    app = build_wired_app(
+        cfg,
+        ocr_backend=_StubOCR("clean"),
+        audit_logger=_BrokenAudit(),  # type: ignore[arg-type]
+        transport=httpx.MockTransport(upstream),
+    )
+    secret = "AKIA" + "IOSFODNN7EXAMPLE"
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            resp = await client.post("/v1/messages", json={"messages": [{"content": secret}]})
+    assert resp.status_code == 200
+    assert secret.encode() not in sent[0]
