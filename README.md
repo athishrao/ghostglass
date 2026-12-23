@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="src/ghostglass/assets/logo.png" alt="GhostGlass" width="180" />
+</p>
+
 # GhostGlass
 
 Local, zero-cloud HTTP proxy that intercepts outbound screenshots and text sent by computer-use agents and paints opaque `[REDACTED]` boxes over secrets and PII before frames ever leave your machine—while strictly preserving exact image dimensions, orientation, and format so agent click coordinates continue to work.

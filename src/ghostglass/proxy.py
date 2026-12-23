@@ -27,6 +27,8 @@ from ghostglass.ocr.vision_client import VisionOCRClient
 from ghostglass.payload_walker import PayloadWalker
 from ghostglass.text_scrubber import TextScrubber
 
+_ICON_BYTES = (Path(__file__).resolve().parent / "assets" / "icon.png").read_bytes()
+
 logger = logging.getLogger(__name__)
 
 RedactionHook = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -129,6 +131,15 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
+
+    @app.get("/dashboard/icon.png")
+    @app.get("/favicon.ico")
+    async def dashboard_icon() -> Response:
+        return Response(
+            content=_ICON_BYTES,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @app.get("/dashboard", response_class=HTMLResponse)
     async def dashboard_page() -> HTMLResponse:

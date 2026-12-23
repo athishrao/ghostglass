@@ -27,15 +27,14 @@ _SHARED_CSS = """
     body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--font); }
     .container { max-width: 1120px; margin: 0 auto; padding: 24px 20px 48px; }
     h1, h2 { margin: 0; text-wrap: balance; }
-    h1 { font-size: 1.15rem; letter-spacing: -0.01em; }
+    h1 { font-size: 1.15rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
     h2 { font-size: 0.95rem; }
     .topbar, .card-header, .controls {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
     }
     .topbar { margin-bottom: 16px; }
-    /* The wordmark carries the product's own mark: a redaction bar. */
-    .brand-bar { display: inline-block; width: 26px; height: 0.8em; margin-right: 8px;
-      background: var(--ink); border-radius: 2px; }
+    /* App icon in the top bar. */
+    .brand-icon { width: 28px; height: 28px; border-radius: 7px; flex-shrink: 0; display: block; }
     .muted, .card-meta { color: var(--ink-3); font-size: 0.8rem; }
     .btn, .toggle {
       font: inherit; font-size: 0.8rem; color: var(--ink); background: var(--surface);
@@ -80,6 +79,7 @@ DASHBOARD_HTML = (
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GhostGlass — Local Redaction Dashboard</title>
+  <link rel="icon" type="image/png" href="/dashboard/icon.png" />
   <style>
 """
     + _SHARED_CSS
@@ -145,7 +145,7 @@ DASHBOARD_HTML = (
   <div class="container">
     <header class="topbar">
       <div>
-        <h1><span class="brand-bar" aria-hidden="true"></span>GhostGlass</h1>
+        <h1><img class="brand-icon" src="/dashboard/icon.png" alt="" width="28" height="28" />GhostGlass</h1>
         <span class="muted">Runs on this machine. Nothing here is sent anywhere.</span>
       </div>
       <div class="controls">
@@ -416,6 +416,7 @@ PREVIEW_HTML = (
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GhostGlass — Preview Redaction</title>
+  <link rel="icon" type="image/png" href="/dashboard/icon.png" />
   <style>
 """
     + _SHARED_CSS
@@ -444,7 +445,7 @@ PREVIEW_HTML = (
   <div class="container">
     <header class="topbar">
       <div>
-        <h1><span class="brand-bar" aria-hidden="true"></span>Preview redaction</h1>
+        <h1><img class="brand-icon" src="/dashboard/icon.png" alt="" width="28" height="28" />Preview redaction</h1>
         <span class="muted">Runs locally on this machine. Nothing is logged or sent upstream.</span>
       </div>
       <div class="controls">
