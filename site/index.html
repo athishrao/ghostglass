@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="assets/mark.png">
 <title>GhostGlass: local redaction proxy for computer-use agents</title>
 <meta name="description" content="A local proxy that paints over secrets and personal data in agent screenshots and text before they reach the model.">
 <link rel="stylesheet" href="style.css">
@@ -18,14 +19,14 @@
 </svg>
 
 <header class="nav">
-  <a class="brand" href="#top"><svg><use href="#ghost"/></svg><span>ghost<b>glass</b></span></a>
+  <a class="brand" href="#top"><img class="mark" src="assets/mark.png" alt=""><img class="word" src="assets/wordmark.png" alt="GhostGlass"></a>
   <nav><a href="#how">How it works</a><a href="#catches">What it catches</a><a href="#limits">Limits</a><a href="#faq">FAQ</a></nav>
   <a class="btn" href="#install">Install</a>
 </header>
 
 <main id="top">
 <section class="hero">
-  <div class="float-ghost"><svg><use href="#ghost"/></svg><i></i></div>
+  <img class="float-ghost" src="assets/mark.png" alt="">
   <h1>Agents see your screen.<br><span>Secrets get painted out.</span></h1>
   <p class="lede">GhostGlass is a local, open-source proxy that redacts secrets and personal data from screenshots and text before your computer-use agent sends them to a model.</p>
   <a class="btn big" href="#install">Install on your Mac</a>

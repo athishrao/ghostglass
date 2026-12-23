@@ -6,7 +6,7 @@ a{color:inherit;text-decoration:none}
 code,pre,.term{font-family:ui-monospace,"SF Mono",Menlo,monospace}
 code{color:var(--mint);font-size:.9em}
 .nav{position:sticky;top:0;z-index:9;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px max(20px,calc(50% - 560px));background:#0e0e11b3;backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:20px}.brand b{color:var(--mint)}.brand svg{width:30px;height:30px}
+.brand{display:flex;align-items:center;gap:8px}.brand .mark{height:36px}.brand .word{height:21px}
 .nav nav{display:flex;gap:26px;color:var(--muted);font-size:14px}.nav nav a:hover{color:var(--ink)}
 .btn{background:var(--mint);color:#07231d;font-weight:700;padding:9px 20px;border-radius:99px;display:inline-block;transition:transform .2s,box-shadow .2s}
 .btn:hover{transform:translateY(-2px);box-shadow:0 8px 30px #a8f5e455}.btn.big{padding:14px 30px}
@@ -17,8 +17,7 @@ h6{color:var(--mint);font-size:12px;letter-spacing:.14em;text-transform:uppercas
 .lede{color:var(--muted);font-size:18px;max-width:600px;margin:20px auto 28px}
 .hero{position:relative;padding-top:80px}
 .hero::before{content:"";position:absolute;inset:-80px -20vw 0;z-index:-1;background:radial-gradient(40% 45% at 25% 30%,#3fd9b833,transparent),radial-gradient(40% 45% at 78% 45%,#7c6cff30,transparent)}
-.float-ghost{position:absolute;right:20px;top:36px;width:84px;animation:bob 4s ease-in-out infinite;filter:drop-shadow(0 0 30px #a8f5e466)}
-.float-ghost svg{width:100%;height:84px}.float-ghost i{position:absolute;left:60%;top:8px;width:46px;height:72px;border-radius:12px;background:#ffffff1f;border:1px solid #ffffff55;backdrop-filter:blur(2px);transform:rotate(6deg)}
+.float-ghost{position:absolute;right:0;top:30px;width:130px;animation:bob 4s ease-in-out infinite;filter:drop-shadow(0 0 30px #a8f5e433)}
 @keyframes bob{50%{transform:translateY(-14px)}}
 .demo{margin:56px auto 0;max-width:940px;padding:12px;border:1px solid var(--line);border-radius:22px;background:var(--glass);box-shadow:0 40px 100px #000a}
 .bar{display:flex;align-items:center;gap:7px;padding:4px 6px 12px;color:var(--muted);font-size:13px}.bar i{width:11px;height:11px;border-radius:50%;background:#ffffff2e}.bar span{margin-left:auto}
