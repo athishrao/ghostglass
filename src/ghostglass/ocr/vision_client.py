@@ -35,7 +35,7 @@ class VisionOCRClient:
             [str(self.worker_path)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,  # never read, so a pipe would fill and hang
             text=True,
             bufsize=1,
         )

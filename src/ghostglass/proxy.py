@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -32,6 +33,7 @@ SUPPORTED_PATHS = (
     "/v1/chat/completions",
     "/v1/responses",
     "/v1/messages",
+    "/v1/messages/count_tokens",
 )
 
 # Headers forwarded from client to upstream (lowercased for matching).
@@ -43,6 +45,7 @@ FORWARDED_REQUEST_HEADERS = frozenset(
         "anthropic-beta",
         "openai-organization",
         "openai-project",
+        "openai-beta",
         "accept",
     }
 )
@@ -170,7 +173,8 @@ def create_app(
                 content={"error": {"message": "Missing image_base64 field"}},
             )
         try:
-            redacted_b64, result = image_redactor.redact_base64(
+            redacted_b64, result = await asyncio.to_thread(
+                image_redactor.redact_base64,
                 b64_data,
                 media_type_hint=media_type if isinstance(media_type, str) else None,
             )
@@ -279,6 +283,34 @@ def create_app(
             media_type=media_type,
         )
 
+    @app.post("/v1/messages/count_tokens")
+    async def count_tokens(request: Request) -> Response:
+        return await _forward(request, "/v1/messages/count_tokens")
+
+    @app.get("/v1/models")
+    @app.get("/v1/models/{model_id:path}")
+    async def models(request: Request) -> Response:
+        # Both providers serve this path; only Anthropic clients send anthropic-version.
+        anthropic = "anthropic-version" in request.headers
+        base_url = cfg.upstreams.anthropic if anthropic else cfg.upstreams.openai
+        client: httpx.AsyncClient = request.app.state.http_client
+        try:
+            upstream = await client.get(
+                f"{base_url}{request.url.path}",
+                params=request.url.query or None,
+                headers=_extract_forward_headers(request.headers),
+            )
+        except httpx.HTTPError as exc:
+            logger.error("Upstream model listing failed (%s)", type(exc).__name__)
+            return JSONResponse(
+                status_code=502, content={"error": {"message": "Upstream request failed"}}
+            )
+        return Response(
+            content=upstream.content,
+            status_code=upstream.status_code,
+            headers=_filter_response_headers(upstream.headers),
+        )
+
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request) -> Response:
         return await _forward(request, "/v1/chat/completions")
@@ -345,9 +377,10 @@ def build_wired_app(
     )
 
     async def _hook(path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        result = walker.process(path, payload)
+        # OCR takes ~100ms a frame; keep it off the event loop.
+        result = await asyncio.to_thread(walker.process, path, payload)
         try:
-            audit.record_events(result.events)
+            await asyncio.to_thread(audit.record_events, result.events)
         except Exception as exc:
             # A logging failure must not discard a successful redaction.
             logger.error("Audit write failed (%s)", type(exc).__name__)

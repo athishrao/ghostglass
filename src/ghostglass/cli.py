@@ -10,30 +10,41 @@ from pathlib import Path
 import uvicorn
 
 from ghostglass.audit import AuditLogger
-from ghostglass.config import load_config
+from ghostglass.config import GhostGlassConfig, load_config
 from ghostglass.detector import SecretDetector
 from ghostglass.image_redactor import ImageRedactor
 from ghostglass.ocr.vision_client import VisionOCRClient
 from ghostglass.payload_walker import AuditEvent
 from ghostglass.proxy import build_wired_app
 
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-def _resolve_config_path(explicit: str | None) -> str | None:
-    if explicit is not None:
-        return explicit
-    default_local = Path("config.yaml")
-    return str(default_local) if default_local.exists() else None
+
+def load_cli_config(explicit: str | None = None) -> GhostGlassConfig:
+    """Load config so that the commands work from any directory."""
+    path = Path(explicit).expanduser() if explicit is not None else None
+    if path is None:
+        candidates = (Path("config.yaml"), _PROJECT_ROOT / "config.yaml")
+        path = next((c for c in candidates if c.exists()), None)
+    cfg = load_config(path)
+    worker = Path(cfg.ocr.worker_path).expanduser()
+    if not worker.is_absolute():
+        for base in (path.parent if path else Path.cwd(), _PROJECT_ROOT):
+            if (base / worker).exists():
+                cfg.ocr.worker_path = str((base / worker).resolve())
+                break
+    return cfg
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
-    cfg = load_config(_resolve_config_path(args.config))
+    cfg = load_cli_config(args.config)
     app = build_wired_app(cfg)
     uvicorn.run(app, host=cfg.server.host, port=cfg.server.port)
     return 0
 
 
 def _cmd_test(args: argparse.Namespace) -> int:
-    cfg = load_config(_resolve_config_path(args.config))
+    cfg = load_cli_config(args.config)
     image_path = Path(args.image).expanduser()
     if not image_path.exists():
         print(f"Image not found: {image_path}", file=sys.stderr)
@@ -107,7 +118,7 @@ def _cmd_test(args: argparse.Namespace) -> int:
 
 
 def _cmd_stats(args: argparse.Namespace) -> int:
-    cfg = load_config(_resolve_config_path(args.config))
+    cfg = load_cli_config(args.config)
     audit = AuditLogger(
         cfg.audit.path,
         backend=cfg.audit.backend,

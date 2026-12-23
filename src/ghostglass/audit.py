@@ -130,30 +130,32 @@ class AuditLogger:
 
         by_category: dict[str, int] = {}
         redactions_today = 0
-        image_events = 0
-        image_hits = 0
-        latency_sum = 0.0
-        latency_count = 0
+        # One entry per image: its boxes share a timestamp and latency.
+        images: dict[tuple[str, float], bool] = {}
 
         for rec in records:
+            timestamp = str(rec.get("timestamp", ""))
+            cached = bool(rec.get("cache_hit"))
+            if rec.get("media_type") == "image":
+                images[(timestamp, float(rec.get("latency_ms", 0.0)))] = cached
+            # Agents resend history every turn; count each secret only when first seen.
+            if cached:
+                continue
             cnt = int(rec.get("count", 0))
             cat = str(rec.get("category", "UNKNOWN"))
             by_category[cat] = by_category.get(cat, 0) + cnt
-            if str(rec.get("timestamp", "")).startswith(today):
+            if timestamp.startswith(today):
                 redactions_today += cnt
-            if rec.get("media_type") == "image":
-                image_events += 1
-                if rec.get("cache_hit"):
-                    image_hits += 1
-                latency_sum += float(rec.get("latency_ms", 0.0))
-                latency_count += 1
+
+        latencies = [latency for (_, latency), cached in images.items() if not cached]
+        hits = sum(images.values())
 
         return {
             "total_events": len(records),
             "redactions_today": redactions_today,
             "by_category": dict(sorted(by_category.items())),
-            "avg_latency_ms": round(latency_sum / latency_count, 2) if latency_count else 0.0,
-            "cache_hit_rate": round(image_hits / image_events, 4) if image_events else 0.0,
+            "avg_latency_ms": round(sum(latencies) / len(latencies), 2) if latencies else 0.0,
+            "cache_hit_rate": round(hits / len(images), 4) if images else 0.0,
         }
 
     def recent_events(self, limit: int = 25) -> list[dict[str, Any]]:

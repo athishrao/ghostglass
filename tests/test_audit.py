@@ -50,7 +50,7 @@ def test_audit_logger_records_and_summarizes_metadata(tmp_path: Path, backend: s
 
     summary = logger.summarize()
     assert summary["total_events"] == 3
-    assert summary["redactions_today"] == 4
-    assert summary["by_category"] == {"AWS_KEY": 2, "EMAIL": 2}
-    assert summary["avg_latency_ms"] == 51.0
+    assert summary["redactions_today"] == 3  # the cached resend is not recounted
+    assert summary["by_category"] == {"AWS_KEY": 1, "EMAIL": 2}
+    assert summary["avg_latency_ms"] == 100.0  # cache hits are not OCR time
     assert summary["cache_hit_rate"] == 0.5

@@ -34,8 +34,8 @@ class UpstreamsConfig(BaseModel):
         """Return upstream base URL for a given API route path."""
         if path in self.routes:
             return self.routes[path]
-        if path == "/v1/messages":
-            return self.anthropic
+        if path.startswith("/v1/messages"):
+            return self.routes.get("/v1/messages", self.anthropic)
         if path in {"/v1/chat/completions", "/v1/responses"}:
             return self.openai
         raise ValueError(f"Unsupported proxy route: {path}")

@@ -17,6 +17,7 @@ class ScrubResult:
 
     text: str
     findings: list[Finding]
+    repeated: list[bool]  # per finding: value already seen, i.e. resent history
 
 
 class TextScrubber:
@@ -34,7 +35,7 @@ class TextScrubber:
         self._category_counters: dict[str, int] = {}
         self._token_map: dict[tuple[str, str], str] = {}
 
-    def _placeholder_for(self, category: str, raw_value: str) -> str:
+    def _placeholder_for(self, category: str, raw_value: str) -> tuple[str, bool]:
         digest = hmac.new(
             self._session_key,
             f"{category}:{raw_value}".encode(),
@@ -44,29 +45,32 @@ class TextScrubber:
         with self._lock:
             existing = self._token_map.get(cache_key)
             if existing is not None:
-                return existing
+                return existing, True
             next_num = self._category_counters.get(category, 0) + 1
             self._category_counters[category] = next_num
             placeholder = f"[REDACTED_{category}_{next_num}]"
             self._token_map[cache_key] = placeholder
-            return placeholder
+            return placeholder, False
 
-    def redact_value(self, value: str, category: str) -> str:
-        """Replace a whole value already known to be secret."""
+    def redact_value(self, value: str, category: str) -> tuple[str, bool]:
+        """Replace a whole value already known to be secret; also report if it was seen."""
         return self._placeholder_for(category, value)
 
     def scrub(self, text: str) -> ScrubResult:
         """Detect and replace secrets inside text."""
         findings = self.detector.detect(text)
         if not findings:
-            return ScrubResult(text=text, findings=[])
+            return ScrubResult(text=text, findings=[], repeated=[])
 
         parts: list[str] = []
+        repeated: list[bool] = []
         cursor = 0
         for finding in findings:
             parts.append(text[cursor : finding.start])
             raw_value = text[finding.start : finding.end]
-            parts.append(self._placeholder_for(finding.category, raw_value))
+            placeholder, seen = self._placeholder_for(finding.category, raw_value)
+            parts.append(placeholder)
+            repeated.append(seen)
             cursor = finding.end
         parts.append(text[cursor:])
-        return ScrubResult(text="".join(parts), findings=findings)
+        return ScrubResult(text="".join(parts), findings=findings, repeated=repeated)

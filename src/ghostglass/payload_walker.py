@@ -75,22 +75,12 @@ class PayloadWalker:
         if not self.text_enabled or self.text_scrubber is None or not text:
             return text
         res = self.text_scrubber.scrub(text)
-        if res.findings:
-            counts: dict[str, int] = {}
-            for finding in res.findings:
-                counts[finding.category] = counts.get(finding.category, 0) + 1
-            for category, count in counts.items():
-                events.append(
-                    AuditEvent(
-                        endpoint=endpoint,
-                        model=model,
-                        media_type="text",
-                        category=category,
-                        count=count,
-                        latency_ms=0.0,
-                        cache_hit=False,
-                    )
-                )
+        counts: dict[tuple[str, bool], int] = {}
+        for finding, seen in zip(res.findings, res.repeated, strict=True):
+            key = (finding.category, seen)
+            counts[key] = counts.get(key, 0) + 1
+        for (category, seen), count in counts.items():
+            events.append(AuditEvent(endpoint, model, "text", category, count, 0.0, seen))
         return res.text
 
     def _record_image_boxes(
@@ -184,8 +174,9 @@ class PayloadWalker:
         self, value: str, *, endpoint: str, model: str, events: list[AuditEvent]
     ) -> str:
         assert self.text_scrubber is not None
-        events.append(AuditEvent(endpoint, model, "text", "GENERIC_SECRET", 1, 0.0))
-        return self.text_scrubber.redact_value(value, "GENERIC_SECRET")
+        placeholder, seen = self.text_scrubber.redact_value(value, "GENERIC_SECRET")
+        events.append(AuditEvent(endpoint, model, "text", "GENERIC_SECRET", 1, 0.0, seen))
+        return placeholder
 
     def _walk_json_string(self, value: str, **ctx: Any) -> str:
         """Scrub a JSON-encoded argument string without breaking its syntax."""
