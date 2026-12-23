@@ -54,6 +54,28 @@ Configure your agent with a custom base URL pointing to `http://127.0.0.1:8080`:
 
 Auth and version headers (`Authorization`, `x-api-key`, `anthropic-version`, `anthropic-beta`, `OpenAI-Organization`, `OpenAI-Project`) are forwarded upstream, and SSE streaming responses pass through untouched.
 
+## Pausing & Resuming Protection (`/settings`)
+
+If GhostGlass blocks or over-redacts something you know is safe, you can override it temporarily from **`/settings`** without restarting or editing `config.yaml`:
+
+- **Unlocking:** When `ghostglass serve` starts, it prints a random control token and a one-click link (`http://127.0.0.1:8080/settings#<token>`) to your terminal. Opening the link unlocks the page and clears `#<token>` from the address bar; you can also paste the token into `/settings` directly. The token lives only in memory (never written to disk), and mutating API calls also enforce a localhost `Origin` check.
+- **Timed pause (`1m` / `5m` / `15m`):** Forwards HTTP requests and Gemini Live frames/text unredacted until the timer expires, then automatically resumes enforcing. `/dashboard` displays a warning banner while paused.
+- **Next request only:** Lets the very next HTTP request through unredacted, then resumes. Ignored by Gemini Live so high-frequency video frames cannot consume it.
+- **Allow once queue:** Recently blocked or redacted items appear in `/settings` for 5 minutes (metadata and SHA-256 prefix only). Clicking **Allow once** lets the next matching retry of that exact image or request through unmodified (bypassing the redaction cache), then enforces again.
+- **Resume now:** Immediately re-enables protection and clears any active pause. All overrides live strictly in memory—restarting GhostGlass always resumes enforcing.
+
+For scripting, pass the token in the `X-GhostGlass-Token` header:
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/settings/pause \
+  -H "X-GhostGlass-Token: $GHOSTGLASS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"duration_seconds": 300}'
+
+curl -X POST http://127.0.0.1:8080/api/settings/resume \
+  -H "X-GhostGlass-Token: $GHOSTGLASS_TOKEN"
+```
+
 ## Security Model
 - **Fail-closed by default:** `redaction.on_error: "block"` returns HTTP `422`/`502` on OCR errors and on anything that cannot be inspected: corrupt or animated images, images with no OCR backend, remote image URLs, PDF/file and audio attachments.
 - **Everything is scanned:** every string in a request is checked, including tool call arguments and unknown block types. Provider-signed `thinking` blocks are forwarded unchanged.
