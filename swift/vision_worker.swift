@@ -83,8 +83,8 @@ func extractTokenBoxes(candidate: VNRecognizedText, lineText: String) -> [TokenB
         return result
     }
 
-    // Split on whitespace into non-empty spans using UTF-16 indices (matching Python/JS easily).
-    // Also split further on '=', ':', '"', '\'', ',' so boundingBox(for:) gives tight token boxes.
+    // Split on whitespace and punctuation into non-empty spans for tight boundingBox(for:) boxes,
+    // and report Unicode scalar offsets so they match Python str indices even with emoji.
     let delimiters = CharacterSet.whitespacesAndNewlines
         .union(CharacterSet(charactersIn: "=\"',;"))
 
@@ -112,7 +112,15 @@ func extractTokenBoxes(candidate: VNRecognizedText, lineText: String) -> [TokenB
             let nsRange = NSRange(location: start, length: end - start)
             if let swiftRange = Range(nsRange, in: lineText) {
                 if let box = try? candidate.boundingBox(for: swiftRange) {
-                    result.append(TokenBoxDTO(start: start, end: end, bbox: makeBBox(box.boundingBox)))
+                    let scalarStart = lineText.unicodeScalars.distance(
+                        from: lineText.startIndex, to: swiftRange.lowerBound
+                    )
+                    let scalarEnd = lineText.unicodeScalars.distance(
+                        from: lineText.startIndex, to: swiftRange.upperBound
+                    )
+                    result.append(
+                        TokenBoxDTO(start: scalarStart, end: scalarEnd, bbox: makeBBox(box.boundingBox))
+                    )
                 }
             }
         }
