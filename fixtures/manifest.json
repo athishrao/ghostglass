@@ -1,0 +1,165 @@
+[
+  {
+    "file": "terminal_dark_1x.png",
+    "width": 1280,
+    "height": 720,
+    "scale": 1,
+    "expected_secrets": [
+      {
+        "value": "AKIAIOSFODNN7EXAMPLE",
+        "category": "AWS_KEY"
+      },
+      {
+        "value": "sk-proj-TestKey0123456789abcdefGH",
+        "category": "OPENAI_KEY"
+      },
+      {
+        "value": "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz1234567890",
+        "category": "GITHUB_TOKEN"
+      }
+    ],
+    "safe_region_bbox": [
+      32,
+      620,
+      210,
+      668
+    ],
+    "safe_text": [
+      "Build completed successfully.",
+      "Run Deploy"
+    ]
+  },
+  {
+    "file": "terminal_dark_2x.png",
+    "width": 2560,
+    "height": 1440,
+    "scale": 2,
+    "expected_secrets": [
+      {
+        "value": "AKIAIOSFODNN7EXAMPLE",
+        "category": "AWS_KEY"
+      },
+      {
+        "value": "sk-proj-TestKey0123456789abcdefGH",
+        "category": "OPENAI_KEY"
+      },
+      {
+        "value": "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz1234567890",
+        "category": "GITHUB_TOKEN"
+      }
+    ],
+    "safe_region_bbox": [
+      64,
+      1240,
+      420,
+      1336
+    ],
+    "safe_text": [
+      "Build completed successfully.",
+      "Run Deploy"
+    ]
+  },
+  {
+    "file": "terminal_light_1x.png",
+    "width": 1280,
+    "height": 720,
+    "scale": 1,
+    "expected_secrets": [
+      {
+        "value": "AKIAIOSFODNN7EXAMPLE",
+        "category": "AWS_KEY"
+      },
+      {
+        "value": "sk-proj-TestKey0123456789abcdefGH",
+        "category": "OPENAI_KEY"
+      },
+      {
+        "value": "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz1234567890",
+        "category": "GITHUB_TOKEN"
+      }
+    ],
+    "safe_region_bbox": [
+      32,
+      620,
+      210,
+      668
+    ],
+    "safe_text": [
+      "Build completed successfully.",
+      "Run Deploy"
+    ]
+  },
+  {
+    "file": "env_file.png",
+    "width": 1280,
+    "height": 720,
+    "scale": 1,
+    "expected_secrets": [
+      {
+        "value": "sk_live_51H8xFakeTestStripeKey99887766",
+        "category": "STRIPE_KEY"
+      },
+      {
+        "value": "SuperSecretPass99",
+        "category": "GENERIC_SECRET"
+      },
+      {
+        "value": "ops@example.com",
+        "category": "EMAIL"
+      }
+    ],
+    "safe_text": [
+      "APP_ENV=development",
+      "PORT=8080"
+    ]
+  },
+  {
+    "file": "billing_page.jpg",
+    "width": 1280,
+    "height": 800,
+    "scale": 1,
+    "expected_secrets": [
+      {
+        "value": "billing.user@example.com",
+        "category": "EMAIL"
+      },
+      {
+        "value": "4532 0151 1283 0366",
+        "category": "CREDIT_CARD"
+      },
+      {
+        "value": "123-45-6789",
+        "category": "SSN"
+      },
+      {
+        "value": "(415) 555-0199",
+        "category": "PHONE"
+      }
+    ],
+    "safe_region_bbox": [
+      60,
+      420,
+      260,
+      474
+    ],
+    "safe_text": [
+      "Account Billing Settings",
+      "Save Changes"
+    ]
+  },
+  {
+    "file": "slack_dm.png",
+    "width": 1280,
+    "height": 720,
+    "scale": 1,
+    "expected_secrets": [
+      {
+        "value": "xoxb-123456789012-1234567890123-FakeSlackTokenABCDEFGH",
+        "category": "SLACK_TOKEN"
+      }
+    ],
+    "safe_text": [
+      "Please rotate after the smoke test finishes."
+    ]
+  }
+]

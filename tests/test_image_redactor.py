@@ -1,0 +1,139 @@
+"""Tests for CP4 image redactor: coordinate preservation, opaque painting, cache, fail-closed."""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+from PIL import Image, ImageDraw
+
+from ghostglass.image_redactor import ImageRedactor, RedactionError
+from ghostglass.ocr.base import NormalizedBBox, OCRError, OCRLine, OCRRangeBox, OCRResult
+
+
+class _FakeOCRBackend:
+    def __init__(self, lines: list[OCRLine], *, fail: bool = False) -> None:
+        self.lines = lines
+        self.fail = fail
+        self.calls = 0
+
+    def recognize(
+        self,
+        image_bytes: bytes,
+        *,
+        recognition_level: str = "accurate",
+        timeout_seconds: float | None = None,
+    ) -> OCRResult:
+        self.calls += 1
+        if self.fail:
+            raise OCRError("simulated OCR timeout")
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            w, h = img.size
+        return OCRResult(width=w, height=h, lines=self.lines, latency_ms=12.5)
+
+    def close(self) -> None:
+        pass
+
+
+def _make_sample_png(width: int = 800, height: int = 400) -> bytes:
+    img = Image.new("RGB", (width, height), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    # Bright green safe button in bottom-left area (y in top-left pixels: 280..340)
+    draw.rectangle((40, 280, 200, 340), fill=(16, 185, 129))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_preserves_dimensions_paints_secret_keeps_button_untouched() -> None:
+    aws_key = "AKIA" + "IOSFODNN7EXAMPLE"
+    line_text = f"KEY={aws_key}"
+    # Vision bottom-left coords: near top of image (y=0.75..0.85 -> top-left y=60..100)
+    fake_ocr = _FakeOCRBackend(
+        lines=[
+            OCRLine(
+                text=line_text,
+                confidence=0.99,
+                bbox=NormalizedBBox(x=0.05, y=0.75, width=0.5, height=0.1),
+                token_boxes=[
+                    OCRRangeBox(
+                        start=0,
+                        end=3,
+                        bbox=NormalizedBBox(x=0.05, y=0.75, width=0.08, height=0.1),
+                    ),
+                    OCRRangeBox(
+                        start=4,
+                        end=len(line_text),
+                        bbox=NormalizedBBox(x=0.15, y=0.75, width=0.40, height=0.1),
+                    ),
+                ],
+            )
+        ]
+    )
+    redactor = ImageRedactor(fake_ocr, box_padding_px=2)
+    raw = _make_sample_png(800, 400)
+    result = redactor.redact_bytes(raw)
+
+    assert (result.width, result.height) == (800, 400)
+    assert result.cache_hit is False
+    assert len(result.boxes) == 1
+    assert result.boxes[0].category == "AWS_KEY"
+
+    with Image.open(io.BytesIO(result.image_bytes)) as out_img:
+        assert out_img.size == (800, 400)
+        # Inside secret box (around x=200, y=80) must be solidly dark
+        r, g, b = out_img.getpixel((200, 80))
+        assert (r, g, b) == (18, 18, 22)
+        # Safe green button at (100, 310) must be untouched
+        assert out_img.getpixel((100, 310)) == (16, 185, 129)
+
+
+def test_preserves_jpeg_format() -> None:
+    img = Image.new("RGB", (640, 360), (240, 240, 240))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+    raw_jpg = buf.getvalue()
+
+    fake_ocr = _FakeOCRBackend(
+        lines=[
+            OCRLine(
+                text="ops@example.com",
+                confidence=0.99,
+                bbox=NormalizedBBox(x=0.1, y=0.8, width=0.3, height=0.08),
+            )
+        ]
+    )
+    redactor = ImageRedactor(fake_ocr)
+    result = redactor.redact_bytes(raw_jpg)
+
+    assert result.media_type == "image/jpeg"
+    with Image.open(io.BytesIO(result.image_bytes)) as out_img:
+        assert out_img.format == "JPEG"
+        assert out_img.size == (640, 360)
+
+
+def test_sha256_cache_skips_ocr_on_repeat_frame() -> None:
+    fake_ocr = _FakeOCRBackend(lines=[])
+    redactor = ImageRedactor(fake_ocr, cache_max_entries=8)
+    raw = _make_sample_png()
+
+    first = redactor.redact_bytes(raw)
+    second = redactor.redact_bytes(raw)
+
+    assert first.cache_hit is False
+    assert second.cache_hit is True
+    assert fake_ocr.calls == 1
+
+
+def test_fail_closed_vs_passthrough_on_ocr_error() -> None:
+    failing_ocr = _FakeOCRBackend(lines=[], fail=True)
+    raw = _make_sample_png()
+
+    blocking = ImageRedactor(failing_ocr, on_error="block")
+    with pytest.raises(RedactionError):
+        blocking.redact_bytes(raw)
+
+    permissive = ImageRedactor(failing_ocr, on_error="passthrough")
+    res = permissive.redact_bytes(raw)
+    assert res.image_bytes == raw
+    assert res.boxes == []

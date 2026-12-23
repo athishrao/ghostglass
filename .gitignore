@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+bin/vision_worker
+config.yaml
+*.db
+*.jsonl
+.DS_Store

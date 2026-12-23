@@ -1,0 +1,47 @@
+# GhostGlass configuration example
+# Copy to config.yaml and adjust as needed.
+
+server:
+  host: "127.0.0.1"
+  port: 8080
+
+upstreams:
+  openai: "https://api.openai.com"
+  anthropic: "https://api.anthropic.com"
+  timeout_seconds: 120.0
+  # Override upstream base URL per route path if needed:
+  # routes:
+  #   "/v1/chat/completions": "https://openrouter.ai/api"
+  routes: {}
+
+redaction:
+  # Fail-closed by default: "block" returns 422/502 on OCR/parse errors,
+  # "passthrough" forwards the original request unmodified.
+  on_error: "block"
+  remote_image_policy: "block" # "block" | "passthrough"
+  text_enabled: true
+  image_enabled: true
+  box_padding_px: 4
+  cache_max_entries: 128
+
+ocr:
+  backend: "vision" # "vision" | "none"
+  worker_path: "bin/vision_worker"
+  recognition_level: "accurate" # "fast" | "accurate"
+  timeout_seconds: 5.0
+
+rules:
+  # Extra regex patterns to redact (in addition to built-in rules)
+  custom_patterns: []
+  #  - name: "INTERNAL_TOKEN"
+  #    pattern: "int_tok_[a-zA-Z0-9]{24}"
+  # Extra literal keywords to treat as sensitive (case-insensitive)
+  deny_keywords: []
+  # Patterns to never redact
+  allowlist: []
+
+audit:
+  enabled: true
+  backend: "sqlite" # "sqlite" | "jsonl"
+  path: "~/.ghostglass/audit.db"
+  store_bboxes: true
