@@ -279,3 +279,14 @@ def test_images_are_blocked_when_there_is_no_ocr_backend(block: dict) -> None:
 def test_content_that_cannot_be_inspected_is_blocked(block: dict) -> None:
     with pytest.raises(RedactionError):
         _make_walker("clean").process("/v1/messages", {"messages": [{"content": [block]}]})
+
+
+def test_sensitive_keys_in_structured_values_are_redacted() -> None:
+    block = {"type": "tool_use", "input": {"user": "bo", "password": "hunter2hunter2"}}
+    schema = {"input_schema": {"properties": {"password": {"type": "string"}}}}
+    res = _make_walker("clean").process(
+        "/v1/messages", {"tools": [schema], "messages": [{"content": [block]}]}
+    )
+    assert "hunter2hunter2" not in str(res.payload)
+    assert res.payload["tools"] == [schema]
+    assert res.payload["messages"][0]["content"][0]["input"]["user"] == "bo"

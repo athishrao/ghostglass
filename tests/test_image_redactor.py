@@ -229,3 +229,32 @@ def test_rotated_png_is_ocred_in_the_same_orientation_it_is_painted() -> None:
     exif[0x0112] = 6  # rotate 90 degrees to display
     ImageRedactor(_SizeSpy([])).redact_bytes(_encoded("RGB", "PNG", exif=exif.tobytes()))
     assert seen == [(400, 800)]
+
+
+@pytest.mark.parametrize(
+    ("label", "value"),
+    [("Password", "correct-horse-battery-9"), ("api key", "Zx81kQpLm22VbNc77aaQ")],
+)
+def test_value_below_a_sensitive_label_is_painted(label: str, value: str) -> None:
+    lines = [_line(label, 0, width=0.2), _line(value, 1)]
+    assert _boxed_rows(lines) == {1}
+
+
+def test_value_beside_a_sensitive_label_is_painted() -> None:
+    lines = [_line("Password:", 0, width=0.2), _line("hunter2hunter2", 0, x=0.4, width=0.3)]
+    assert len(ImageRedactor(_FakeOCRBackend(lines)).redact_bytes(_make_sample_png()).boxes) == 1
+
+
+def test_ui_text_after_a_sensitive_label_is_left_alone() -> None:
+    lines = [_line("Password", 0), _line("Forgot password?", 1), _line("Sign In", 2)]
+    assert _boxed_rows(lines) == set()
+
+
+def test_secret_wrapped_onto_a_second_line_is_painted() -> None:
+    lines = [_line("export KEY sk-proj-Ab12Cd34Ef", 0), _line("56Gh78Ij90Kl12Mn34", 1)]
+    assert _boxed_rows(lines) == {0, 1}
+
+
+def test_button_under_a_complete_secret_is_left_alone() -> None:
+    lines = [_line("AKIA" + "IOSFODNN7EXAMPLE", 0), _line("Submit", 1)]
+    assert _boxed_rows(lines) == {0}

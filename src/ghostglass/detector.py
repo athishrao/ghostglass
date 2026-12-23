@@ -6,7 +6,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ghostglass.config import RulesConfig
 
@@ -176,19 +176,13 @@ BUILTIN_RULES: tuple[_PatternRule, ...] = (
     _PatternRule(
         "url_credentials",
         "URL_CREDENTIAL",
-        re.compile(r"://([^/\s:@]+:[^/\s@]+)@"),
+        re.compile(r"://([^/\s:@]{0,256}:[^/\s]{1,256})@"),
         group=1,
     ),
     _PatternRule(
         "email_address",
         "EMAIL",
         re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
-    ),
-    _PatternRule(
-        "credit_card",
-        "CREDIT_CARD",
-        re.compile(r"\b(?:\d[ -]?){13,18}\d\b"),
-        validator=_luhn_check,
     ),
     _PatternRule(
         "us_ssn",
@@ -204,13 +198,78 @@ BUILTIN_RULES: tuple[_PatternRule, ...] = (
     ),
 )
 
-_SENSITIVE_KEY_NAME = (
-    r"(?:API_?KEY|ACCESS_?KEY(?:_?ID)?|SECRET(?:_?KEY)?|TOKEN|PASS(?:WORD|WD)?|"
-    r"AUTH(?:_?TOKEN)?|CREDENTIAL|PRIVATE_?KEY|CLIENT_?SECRET)"
+_SENSITIVE_WORDS = frozenset(
+    "password passwd pwd pass secret secrets token auth oauth authorization credential "
+    "credentials apikey accesskey privatekey secretkey".split()
 )
+# Also matched at the end of a run-together name such as DBPASSWORD.
+_SENSITIVE_SUFFIXES = ("password", "passwd", "secret", "apikey", "token")
+_SENSITIVE_PAIRS = frozenset(
+    {("api", "key"), ("access", "key"), ("private", "key"), ("secret", "key")}
+)
+
+# The value sits in a lookahead so that "Error: password=x" still finds "password".
 _KV_ASSIGN_RE = re.compile(
-    rf"(?i)\b[A-Z0-9_]*{_SENSITIVE_KEY_NAME}[A-Z0-9_]*\s*[:=]\s*['\"]?([^\s'\",;]+)['\"]?"
+    r"(?<![A-Za-z0-9_.-])"
+    r"(?P<key>(?:(?i:api|access|secret|private|client) )?[A-Za-z0-9_.-]+)"
+    r"[\"']?[ \t]*[:=]\s*"
+    r"(?=\"(?P<dq>[^\"\n]*)\"|'(?P<sq>[^'\n]*)'|[\"']?(?P<bare>[^\s'\";]+))"
 )
+# "AWS_SECRET_ACCESS_KEY wJalr..." with no '=' or ':' between.
+_ENV_SPACE_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<key>[A-Z0-9]+(?:_[A-Z0-9]+)+)[ \t]+"
+    r"(?=(?P<value>[A-Za-z0-9/+=_.-]{16,}))"
+)
+_CALL_RE = re.compile(r"[A-Za-z_][\w.]*\([^()]*\)")
+_DIGIT_RUN_RE = re.compile(r"\b\d(?:[ -]?\d)*\b")
+_CARD_PREFIX_RE = re.compile(r"4|5[1-5]|2[2-7]|3[4-7]|6")
+
+
+def _segments(name: str) -> list[str]:
+    return [s.lower() for s in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", name)]
+
+
+def is_sensitive_key(name: str) -> bool:
+    """True when a variable, field or label name says its value is a secret."""
+    parts = _segments(name)
+    return any(p in _SENSITIVE_WORDS or p.endswith(_SENSITIVE_SUFFIXES) for p in parts) or any(
+        pair in _SENSITIVE_PAIRS for pair in zip(parts, parts[1:], strict=False)
+    )
+
+
+def is_secret_value(key: str, value: str) -> bool:
+    """False for values under a sensitive name that are plainly not secrets."""
+    if len(value) < 6 or value.lower() in _PLACEHOLDER_VALUES:
+        return False
+    if value.startswith("[REDACTED_") or _CALL_RE.fullmatch(value):
+        return False
+    # Limits and counters such as max_token=100000.
+    return not (value.isdigit() and {"max", "min", "num", "count"} & set(_segments(key)))
+
+
+def _card_spans(text: str) -> list[tuple[int, int]]:
+    """Luhn-valid card numbers, even when an expiry date or CVV follows on the same line."""
+    spans: list[tuple[int, int]] = []
+    for run in _DIGIT_RUN_RE.finditer(text):
+        groups = [m.span() for m in re.finditer(r"\d+", run.group())]
+        i = 0
+        while i < len(groups):
+            for j in range(min(len(groups), i + 19) - 1, i - 1, -1):
+                start, end = run.start() + groups[i][0], run.start() + groups[j][1]
+                whole = i == 0 and j == len(groups) - 1
+                # A partial run needs a real issuer prefix, or random digits would match.
+                if not whole and (
+                    groups[i][1] - groups[i][0] < 4 or not _CARD_PREFIX_RE.match(text, start)
+                ):
+                    continue
+                if _luhn_check(text[start:end]):
+                    spans.append((start, end))
+                    i = j
+                    break
+            i += 1
+    return spans
+
+
 _PLACEHOLDER_VALUES = frozenset(
     {
         "none",
@@ -218,6 +277,10 @@ _PLACEHOLDER_VALUES = frozenset(
         "true",
         "false",
         "redacted",
+        "bearer",
+        "basic",
+        "disabled",
+        "enabled",
         "changeme",
         "todo",
         "example",
@@ -228,21 +291,15 @@ _PLACEHOLDER_VALUES = frozenset(
 
 
 def _merge_findings(findings: list[Finding]) -> list[Finding]:
-    """Resolve overlapping spans, keeping higher-confidence / earlier-priority rules."""
-    if not findings:
-        return []
-    ordered = sorted(findings, key=lambda f: (f.start, -(f.end - f.start), -f.confidence))
+    """Join overlapping spans so no part of either match is left exposed."""
     merged: list[Finding] = []
-    for item in ordered:
+    for item in sorted(findings, key=lambda f: (f.start, f.end)):
         if not merged or item.start >= merged[-1].end:
             merged.append(item)
             continue
         prev = merged[-1]
-        # Prefer the wider span if same priority, otherwise higher confidence.
-        if item.confidence > prev.confidence or (
-            item.confidence == prev.confidence and (item.end - item.start) > (prev.end - prev.start)
-        ):
-            merged[-1] = item
+        best = max(prev, item, key=lambda f: (f.confidence, f.end - f.start))
+        merged[-1] = replace(best, start=prev.start, end=max(prev.end, item.end))
     return merged
 
 
@@ -265,6 +322,22 @@ class SecretDetector:
 
     def _is_allowlisted(self, text: str) -> bool:
         return any(pattern.search(text) for pattern in self._allowlist)
+
+    def _add_keyed(self, findings: list[Finding], key: str, value: str, start: int) -> None:
+        if not is_sensitive_key(key) or not is_secret_value(key, value):
+            return
+        if self._is_allowlisted(value):
+            return
+        strong = shannon_entropy(value) >= 2.8 or len(value) >= 12
+        findings.append(
+            Finding(
+                start=start,
+                end=start + len(value),
+                category="GENERIC_SECRET",
+                rule_id="kv_sensitive_heuristic",
+                confidence=0.9 if strong else 0.75,
+            )
+        )
 
     def detect(self, text: str) -> list[Finding]:
         """Return non-overlapping Findings sorted by start offset."""
@@ -294,27 +367,23 @@ class SecretDetector:
                     )
                 )
 
+        for start, end in _card_spans(text):
+            if not self._is_allowlisted(text[start:end]):
+                raw_findings.append(Finding(start, end, "CREDIT_CARD", "credit_card"))
+
         # 2. OCR-tolerant KEY=value / KEY: value heuristic
         for match in _KV_ASSIGN_RE.finditer(text):
-            start, end = match.span(1)
+            group = next(g for g in ("dq", "sq", "bare") if match.group(g) is not None)
+            start, end = match.span(group)
             value = text[start:end]
-            if len(value) < 6 or value.lower() in _PLACEHOLDER_VALUES:
-                continue
-            if value.startswith("[REDACTED_") and value.endswith("]"):
-                continue
-            if self._is_allowlisted(value):
-                continue
-            ent = shannon_entropy(value)
-            confidence = 0.9 if ent >= 2.8 or len(value) >= 12 else 0.75
-            raw_findings.append(
-                Finding(
-                    start=start,
-                    end=end,
-                    category="GENERIC_SECRET",
-                    rule_id="kv_sensitive_heuristic",
-                    confidence=confidence,
-                )
-            )
+            if group == "bare" and not _CALL_RE.fullmatch(value):
+                value = value.rstrip(",)]}")
+            self._add_keyed(raw_findings, match.group("key"), value, start)
+
+        for match in _ENV_SPACE_RE.finditer(text):
+            value = match.group("value")
+            if any(c.isdigit() for c in value) and any(c.islower() for c in value):
+                self._add_keyed(raw_findings, match.group("key"), value, match.start("value"))
 
         # 3. Custom literal deny keywords
         lowered = text.lower()

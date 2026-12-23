@@ -123,3 +123,48 @@ def test_private_key_body_is_redacted(text: str) -> None:
 def test_text_after_private_key_block_survives() -> None:
     text = f"-----BEGIN PRIVATE KEY-----\n{_PEM_BODY}\n-----END PRIVATE KEY-----\nSubmit Order"
     assert TextScrubber().scrub(text).text.endswith("\nSubmit Order")
+
+
+def _scrubbed(text: str) -> str:
+    return TextScrubber().scrub(text).text
+
+
+_KEY = "AKIA" + "IOSFODNN7EXAMPLE"
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ('{"api_key": "q8Zr2LmN0pXv7TyB"}', "q8Zr2LmN0pXv7TyB"),
+        ('{"password": "hunter2hunter2"}', "hunter2hunter2"),
+        ('{"apiKey":"q8Zr2LmN0pXv7TyB"}', "q8Zr2LmN0pXv7TyB"),
+        ('PASSWORD="correct horse battery staple"', "horse battery staple"),
+        ("password: hunter2,correcthorse", "correcthorse"),
+        ("AWS_SECRET_ACCESS_KEY wJalrXUtnFEMI/K7MDENG/bPxRfiCY", "wJalrXUtnFEMI"),
+        ("postgres://user:p@ssword@host/db", "ssword"),
+        ("password: S3cr3tPrefix!bob@corp.com", "S3cr3tPrefix"),
+        (f"API_KEY=prefix99-{_KEY}-suffix99", "suffix99"),
+        ("4111 1111 1111 1111 12/26", "4111 1111"),
+        ("card 4111 1111 1111 1111 123", "4111 1111"),
+        ("12 4111-1111-1111-1111", "4111-1111"),
+        ("DBPASSWORD=SuperSecret99", "SuperSecret99"),
+    ],
+)
+def test_secret_in_common_formats_is_fully_redacted(text: str, secret: str) -> None:
+    assert secret not in _scrubbed(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "max_tokens=100000",
+        "max_token=100000",
+        "tokenizer = AutoTokenizer.load()",
+        "token = get_token(request)",
+        "Author: jsmith-42",
+        "bypass: disabled",
+        "Order 1234 5678 9012 3456 7890",
+    ],
+)
+def test_ordinary_code_and_text_is_left_alone(text: str) -> None:
+    assert _scrubbed(text) == text

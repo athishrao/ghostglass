@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from ghostglass.detector import is_secret_value, is_sensitive_key
 from ghostglass.image_redactor import ImageRedactor, RedactedBox, RedactionError
 from ghostglass.text_scrubber import TextScrubber
 
@@ -179,6 +180,13 @@ class PayloadWalker:
         )
         return {**source, "data": new_b64, "media_type": res.media_type}
 
+    def _redact_named_value(
+        self, value: str, *, endpoint: str, model: str, events: list[AuditEvent]
+    ) -> str:
+        assert self.text_scrubber is not None
+        events.append(AuditEvent(endpoint, model, "text", "GENERIC_SECRET", 1, 0.0))
+        return self.text_scrubber.redact_value(value, "GENERIC_SECRET")
+
     def _walk_json_string(self, value: str, **ctx: Any) -> str:
         """Scrub a JSON-encoded argument string without breaking its syntax."""
         try:
@@ -233,6 +241,14 @@ class PayloadWalker:
                 if isinstance(url, str):
                     url = self._redact_image_url_value(url, **ctx)
                 out[key] = {**value, "url": url}
+            elif (
+                isinstance(value, str)
+                and self.text_enabled
+                and self.text_scrubber is not None
+                and is_sensitive_key(key)
+                and is_secret_value(key, value)
+            ):
+                out[key] = self._redact_named_value(value, **ctx)
             elif key == "arguments" and isinstance(value, str):
                 out[key] = self._walk_json_string(value, **ctx)
             else:

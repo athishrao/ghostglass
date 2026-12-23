@@ -51,6 +51,10 @@ class TextScrubber:
             self._token_map[cache_key] = placeholder
             return placeholder
 
+    def redact_value(self, value: str, category: str) -> str:
+        """Replace a whole value already known to be secret."""
+        return self._placeholder_for(category, value)
+
     def scrub(self, text: str) -> ScrubResult:
         """Detect and replace secrets inside text."""
         findings = self.detector.detect(text)

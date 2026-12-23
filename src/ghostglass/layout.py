@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from ghostglass.detector import Finding, SecretDetector
+import re
+
+from ghostglass.detector import (
+    Finding,
+    SecretDetector,
+    is_secret_value,
+    is_sensitive_key,
+)
 from ghostglass.ocr.base import OCRLine
 
 
@@ -33,10 +40,81 @@ def _private_key_lines(lines: list[OCRLine], found: list[list[Finding]]) -> None
                 break
 
 
+_LABEL_RE = re.compile(r"[A-Za-z][A-Za-z0-9_ .-]{0,30}?\s*[:=]?")
+# Too short, too common or too ambiguous to continue onto a second line.
+_UNWRAPPABLE = frozenset({"EMAIL", "PHONE", "SSN", "DENY_KEYWORD"})
+
+
+def _line_below(lines: list[OCRLine], i: int) -> int | None:
+    """The nearest line directly under lines[i], if it is close enough to belong to it."""
+    top = lines[i]
+    below = [
+        j
+        for j, other in enumerate(lines)
+        if 0 < top.bbox.y - other.bbox.y <= 2.5 * top.bbox.height
+        and _overlaps_horizontally(top, other)
+    ]
+    return max(below, key=lambda j: lines[j].bbox.y, default=None)
+
+
+def _line_beside(lines: list[OCRLine], i: int) -> int | None:
+    left = lines[i]
+    beside = [
+        j
+        for j, other in enumerate(lines)
+        if abs(other.bbox.y - left.bbox.y) < left.bbox.height / 2
+        and other.bbox.x >= left.bbox.x + left.bbox.width
+    ]
+    return min(beside, key=lambda j: lines[j].bbox.x, default=None)
+
+
+def _looks_like_value(label: str, text: str) -> bool:
+    # One unbroken token with a digit or symbol: rules out "Sign In" and "Forgot password?".
+    return (
+        not any(c.isspace() for c in text)
+        and any(not c.isalpha() for c in text.rstrip("?.!:"))
+        and is_secret_value(label, text)
+    )
+
+
+def _labelled_values(lines: list[OCRLine], found: list[list[Finding]]) -> None:
+    for i, line in enumerate(lines):
+        label = line.text.strip()
+        if not _LABEL_RE.fullmatch(label):
+            continue
+        label = label.rstrip(":= ").replace(" ", "_")
+        if not is_sensitive_key(label):
+            continue
+        for j in (_line_beside(lines, i), _line_below(lines, i)):
+            if j is not None and _looks_like_value(label, lines[j].text.strip()):
+                found[j].append(_whole_line(lines[j], "GENERIC_SECRET", "labelled_value"))
+                break
+
+
+def _wrapped_secrets(
+    lines: list[OCRLine], found: list[list[Finding]], detector: SecretDetector
+) -> None:
+    for i, line in enumerate(lines):
+        j = _line_below(lines, i)
+        if j is None:
+            continue
+        head, tail = line.text.rstrip(), lines[j].text
+        for f in detector.detect(head + tail):
+            if not f.start < len(head) < f.end or f.category in _UNWRAPPABLE:
+                continue
+            rest = tail[: f.end - len(head)]
+            if any(c.isspace() for c in rest) or not any(c.isdigit() for c in rest):
+                continue
+            found[i].append(Finding(f.start, len(head), f.category, f.rule_id))
+            found[j].append(Finding(0, len(rest), f.category, f.rule_id))
+
+
 def find_in_lines(
     lines: list[OCRLine], detector: SecretDetector
 ) -> list[tuple[OCRLine, list[Finding]]]:
     """Return each OCR line with its findings, including ones that need neighbouring lines."""
     found = [detector.detect(line.text) for line in lines]
     _private_key_lines(lines, found)
+    _labelled_values(lines, found)
+    _wrapped_secrets(lines, found, detector)
     return list(zip(lines, found, strict=True))
