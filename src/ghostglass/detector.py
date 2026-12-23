@@ -180,6 +180,12 @@ BUILTIN_RULES: tuple[_PatternRule, ...] = (
         group=1,
     ),
     _PatternRule(
+        "ghostglass_control_url",
+        "GENERIC_SECRET",
+        re.compile(r"/settings#([A-Za-z0-9_-]{16,})"),
+        group=1,
+    ),
+    _PatternRule(
         "email_address",
         "EMAIL",
         re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),

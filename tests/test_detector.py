@@ -150,6 +150,14 @@ _KEY = "AKIA" + "IOSFODNN7EXAMPLE"
         ("card 4111 1111 1111 1111 123", "4111 1111"),
         ("12 4111-1111-1111-1111", "4111-1111"),
         ("DBPASSWORD=SuperSecret99", "SuperSecret99"),
+        (
+            "GhostGlass settings:  http://127.0.0.1:8080/settings#aBcDeFgHiJkLmNoPqRsTuVwX",
+            "aBcDeFgHiJkLmNoPqRsTuVwX",
+        ),
+        (
+            "Control token:        aBcDeFgHiJkLmNoPqRsTuVwX",
+            "aBcDeFgHiJkLmNoPqRsTuVwX",
+        ),
     ],
 )
 def test_secret_in_common_formats_is_fully_redacted(text: str, secret: str) -> None:
