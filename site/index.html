@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GhostGlass: local redaction proxy for computer-use agents</title>
+<meta name="description" content="A local proxy that paints over secrets and personal data in agent screenshots and text before they reach the model.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="ghost" viewBox="0 0 100 100">
+    <path fill="currentColor" d="M50 8C29 8 18 25 18 46v38c0 5 5 7 9 4l6-5 9 8c2 2 5 2 7 0l1-1 1 1c2 2 5 2 7 0l9-8 6 5c4 3 9 1 9-4V46C82 25 71 8 50 8Z"/>
+    <g fill="#101014"><ellipse cx="39" cy="44" rx="5" ry="7"/><ellipse cx="62" cy="44" rx="5" ry="7"/></g>
+    <path d="M43 57q7 6 15 0" fill="none" stroke="#101014" stroke-width="3" stroke-linecap="round"/>
+  </symbol>
+</svg>
+
+<header class="nav">
+  <a class="brand" href="#top"><svg><use href="#ghost"/></svg><span>ghost<b>glass</b></span></a>
+  <nav><a href="#how">How it works</a><a href="#catches">What it catches</a><a href="#limits">Limits</a><a href="#faq">FAQ</a></nav>
+  <a class="btn" href="#install">Install</a>
+</header>
+
+<main id="top">
+<section class="hero">
+  <div class="float-ghost"><svg><use href="#ghost"/></svg><i></i></div>
+  <h1>Agents see your screen.<br><span>Secrets get painted out.</span></h1>
+  <p class="lede">GhostGlass is a local, open-source proxy that redacts secrets and personal data from screenshots and text before your computer-use agent sends them to a model.</p>
+  <a class="btn big" href="#install">Install on your Mac</a>
+
+  <figure class="demo" id="demo">
+    <div class="bar"><i></i><i></i><i></i><span>what the model receives</span></div>
+    <div class="stage">
+      <div class="screen raw"></div>
+      <div class="screen safe" aria-hidden="true"></div>
+      <div class="pane"><svg><use href="#ghost"/></svg></div>
+      <span class="tag left">redacted</span><span class="tag right">on your screen</span>
+    </div>
+    <input type="range" id="slider" min="0" max="100" value="75" aria-label="Compare redacted and original screen">
+    <figcaption>Illustration with made-up data. Drag to compare.</figcaption>
+  </figure>
+</section>
+
+<!-- One template renders both layers, so the original and redacted text always line up. -->
+<template id="screen">
+  <div class="term">
+    <p><em>$</em> cat .env</p>
+    <p>AWS_ACCESS_KEY_ID=<s data-c="AWS_KEY">AKIAIOSFODNN7EXAMPLE</s></p>
+    <p>OPENAI_API_KEY=<s data-c="OPENAI_KEY">sk-proj-made-up-demo-key</s></p>
+    <p>DB_PASSWORD=<s data-c="SECRET">correct-horse-battery</s></p>
+    <p>PORT=8080</p>
+  </div>
+  <div class="card">
+    <h4>Customer</h4>
+    <dl>
+      <dt>Email</dt><dd><s data-c="EMAIL">sam@example.com</s></dd>
+      <dt>Phone</dt><dd><s data-c="PHONE">(555) 201-0147</s></dd>
+      <dt>Card</dt><dd><s data-c="CARD">4242 4242 4242 4242</s></dd>
+    </dl>
+    <span class="save">Save Changes</span>
+  </div>
+</template>
+
+<section class="strip">
+  <p>Proxies these APIs</p>
+  <ul><li>OpenAI Chat Completions</li><li>OpenAI Responses</li><li>Anthropic Messages</li><li>Gemini Live</li></ul>
+</section>
+
+<section id="how">
+  <h6>How it works</h6>
+  <h2>One base URL, four steps</h2>
+  <ol class="steps">
+    <li><b>1</b><h3>Point</h3><p>Set your agent's base URL to <code>127.0.0.1:8080</code>.</p></li>
+    <li><b>2</b><h3>Read</h3><p>Screenshots are read on your Mac with Apple's Vision framework.</p></li>
+    <li><b>3</b><h3>Paint</h3><p>Matches get opaque boxes. Image size stays the same, so click coordinates still work.</p></li>
+    <li><b>4</b><h3>Forward</h3><p>The redacted request goes to your model provider. Replies stream back as usual.</p></li>
+  </ol>
+</section>
+
+<section id="states">
+  <h6>Protection</h6>
+  <h2>You stay in control</h2>
+  <p class="lede">Check the local dashboard, pause when you need to, or let one blocked item through.</p>
+  <div class="states">
+    <article><svg class="mint"><use href="#ghost"/></svg><h3>Enforcing</h3><p>The default, and where every restart begins.</p></article>
+    <article><svg class="white"><use href="#ghost"/></svg><h3>Redacting</h3><p>Secrets become <code>[REDACTED]</code> before forwarding.</p></article>
+    <article><svg class="red"><use href="#ghost"/></svg><h3>Blocked</h3><p>If something can't be inspected, the request is refused by default.</p></article>
+    <article><svg class="amber"><use href="#ghost"/></svg><h3>Paused</h3><p>For 1, 5 or 15 minutes, then it resumes by itself.</p></article>
+  </div>
+</section>
+
+<section id="catches">
+  <h6>What it catches</h6>
+  <h2>Keys, tokens and personal data</h2>
+  <ul class="chips">
+    <li>AWS keys</li><li>OpenAI keys</li><li>Anthropic keys</li><li>GitHub tokens</li><li>GitLab tokens</li><li>Stripe keys</li><li>Slack tokens</li><li>Google Cloud keys</li><li>Hugging Face tokens</li><li>SendGrid keys</li><li>npm tokens</li><li>Private keys</li><li>Auth tokens</li><li>Passwords in URLs</li><li>Credit cards</li><li>Email addresses</li><li>US phone numbers</li><li>US SSNs</li><li>Your own keywords</li>
+  </ul>
+</section>
+
+<section id="limits" class="panel">
+  <h6>Honest limits</h6>
+  <h2>Best effort, not a guarantee</h2>
+  <ul>
+    <li>It matches patterns in OCR text. Secrets with no recognisable prefix or label, and misread text, can get through.</li>
+    <li>It has not yet been verified against a live computer-use agent.</li>
+    <li>It can't intercept agents that capture the screen natively and don't let you set a base URL.</li>
+    <li>On synthetic test images, the <code>accurate</code> OCR level matched 15 of 17 secrets exactly, at about 93&nbsp;ms median.</li>
+  </ul>
+</section>
+
+<section id="install">
+  <h6>Install</h6>
+  <h2>Running in two commands</h2>
+  <p class="lede">macOS on Apple Silicon. Run these inside the GhostGlass folder.</p>
+  <div class="code"><pre id="cmd">./scripts/install.sh
+.venv/bin/ghostglass serve</pre><button id="copy" type="button">Copy</button></div>
+  <p class="lede">Then open <code>http://127.0.0.1:8080/dashboard</code></p>
+</section>
+
+<section id="faq">
+  <h6>FAQ</h6>
+  <h2>Questions</h2>
+  <details><summary>Does my screen go to a GhostGlass server?</summary><p>No. The proxy runs on your machine. Redacted requests go to the model provider you chose.</p></details>
+  <details><summary>Will redaction break my agent's clicks?</summary><p>Images keep their exact dimensions, orientation and format.</p></details>
+  <details><summary>What gets logged?</summary><p>Metadata such as time, category, count and latency. Never raw secrets, prompts or unredacted images.</p></details>
+  <details><summary>What if it blocks something safe?</summary><p>Open <code>/settings</code> with the token printed in your terminal, then pause or allow that item once.</p></details>
+</section>
+</main>
+
+<footer><svg><use href="#ghost"/></svg> GhostGlass · MIT license</footer>
+<script src="script.js"></script>
+</body>
+</html>
