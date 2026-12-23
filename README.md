@@ -2,20 +2,30 @@
   <img src="src/ghostglass/assets/logo.png" alt="GhostGlass" width="180" />
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple" alt="macOS on Apple Silicon">
+  <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11 or later">
+</p>
+
 # GhostGlass
 
-Local, zero-cloud HTTP proxy that intercepts outbound screenshots and text sent by computer-use agents and paints opaque `[REDACTED]` boxes over secrets and PII before frames ever leave your machine—while strictly preserving exact image dimensions, orientation, and format so agent click coordinates continue to work.
+**Let agents see your screen, with the secrets painted out.**
+
+GhostGlass is a local proxy that sits between a computer-use agent and its model. It finds secrets and personal data in outgoing screenshots and text, and redacts them before they leave your machine. Images keep their dimensions, orientation and format, so the agent's click coordinates still work.
+
+Redaction is best-effort pattern matching, not a guarantee. See [Known Limitations](#known-limitations).
 
 ## Quickstart (macOS / Apple Silicon)
 
-One-command install (sets up `.venv`, compiles the native macOS Vision worker, and creates `config.yaml`):
+The install script sets up `.venv`, compiles the native macOS Vision worker and creates `config.yaml`:
 
 ```bash
 ./scripts/install.sh
 .venv/bin/ghostglass serve
 ```
 
-Verify redaction visually at **`http://127.0.0.1:8080/dashboard`** (zero-dependency local dashboard showing whether protection is on, daily and per-category counts, recent metadata-only events, and a drag-and-drop compare view for testing screenshots), or from the CLI:
+Then open **`http://127.0.0.1:8080/dashboard`**. It shows whether protection is on, counts by day and category, and recent events (metadata only), and lets you drop in a screenshot to compare before and after. You can also test from the CLI:
 
 ```bash
 .venv/bin/ghostglass test fixtures/terminal_dark_1x.png --out /tmp/redacted.png --record-audit
@@ -48,7 +58,7 @@ Verify redaction visually at **`http://127.0.0.1:8080/dashboard`** (zero-depende
 
 ## Pointing Agents at GhostGlass
 
-Configure your agent with a custom base URL pointing to `http://127.0.0.1:8080`:
+Set your agent's base URL to GhostGlass:
 - OpenAI (`/v1/chat/completions` and `/v1/responses`): `OPENAI_BASE_URL=http://127.0.0.1:8080/v1` (the OpenAI SDKs expect `/v1` in the base URL)
 - Anthropic (`/v1/messages`): `ANTHROPIC_BASE_URL=http://127.0.0.1:8080`
 
@@ -56,7 +66,7 @@ Auth and version headers (`Authorization`, `x-api-key`, `anthropic-version`, `an
 
 ## Pausing & Resuming Protection (`/settings`)
 
-If GhostGlass blocks or over-redacts something you know is safe, you can override it temporarily from **`/settings`** without restarting or editing `config.yaml`:
+If GhostGlass blocks or over-redacts something you know is safe, override it temporarily from **`/settings`**, without restarting or editing `config.yaml`:
 
 - **Unlocking:** When `ghostglass serve` starts, it prints a random control token and a one-click link (`http://127.0.0.1:8080/settings#<token>`) to your terminal. Opening the link unlocks the page and clears `#<token>` from the address bar; you can also paste the token into `/settings` directly. The token lives only in memory (never written to disk), and mutating API calls also enforce a localhost `Origin` check.
 - **Timed pause (`1m` / `5m` / `15m`):** Forwards HTTP requests and Gemini Live frames/text unredacted until the timer expires, then automatically resumes enforcing. `/dashboard` displays a warning banner while paused.
@@ -97,18 +107,22 @@ End-to-end CLI test on `fixtures/terminal_dark_1x.png` caught **3/3 secrets** (t
 
 ## Known Limitations
 - Redaction is best-effort pattern matching over OCR text. Secrets with no recognisable prefix or nearby label, and text OCR misreads, can get through. Check your own screens with the dashboard.
-- Only the listed endpoints are proxied: the three message APIs, `/v1/messages/count_tokens` and `GET /v1/models`.
-- Live-tested only with Freefall and a local model (`qwen3-vl:4b-instruct` via Ollama) on a test page. Not yet tested with cloud models.
+- Only the listed endpoints are proxied: the three message APIs, `/v1/messages/count_tokens`, `GET /v1/models` and Gemini Live.
+- Tested end to end with Freefall and a local model. The Anthropic, OpenAI Responses and Gemini Live paths are covered by automated tests.
 - Works transparently for API/OSS agents configured via custom base URLs; **cannot** directly intercept OS-native screen capture agents (e.g., OpenAI Skydive).
 
-## Development & Tests
+## Contributing
+Issues and pull requests are welcome. Before opening a pull request, run:
+
 ```bash
 .venv/bin/pytest -v
 .venv/bin/ruff check src tests scripts
 ```
 
-## Demo Recording Checklist
-1. Open terminal showing fake AWS/OpenAI/GitHub keys and a `.env` file.
-2. Point the agent at `OPENAI_BASE_URL=http://127.0.0.1:8080/v1` or `ANTHROPIC_BASE_URL=http://127.0.0.1:8080`.
-3. Capture side-by-side frame (input vs redacted output from `ghostglass test --out ...`).
-4. Show agent still clicking the target button accurately and `ghostglass stats` summary.
+Use made-up secrets in tests, fixtures and bug reports, never real ones. The website lives in `site/` and needs no build step.
+
+## Security
+If something sensitive gets past GhostGlass, see [SECURITY.md](SECURITY.md).
+
+## License
+[MIT](LICENSE)
