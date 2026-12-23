@@ -608,6 +608,7 @@ def build_wired_app(
         text_enabled=cfg.redaction.text_enabled,
         image_enabled=cfg.redaction.image_enabled,
         on_error=cfg.redaction.on_error,
+        runtime_policy=policy,
     )
 
     return create_app(

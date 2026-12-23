@@ -20,6 +20,7 @@ from ghostglass.audit import AuditLogger
 from ghostglass.detector import is_secret_value, is_sensitive_key
 from ghostglass.image_redactor import ImageRedactor, RedactedBox, RedactionError
 from ghostglass.payload_walker import AuditEvent
+from ghostglass.runtime_policy import RuntimePolicy
 from ghostglass.text_scrubber import TextScrubber
 
 logger = logging.getLogger(__name__)
@@ -254,6 +255,7 @@ class GeminiLiveProxy:
         on_error: str = "block",
         stats: LiveModeStats | None = None,
         upstream_connector: Callable[..., Any] | None = None,
+        runtime_policy: RuntimePolicy | None = None,
     ) -> None:
         self.gemini_base_url = gemini_base_url
         self.text_scrubber = text_scrubber
@@ -264,9 +266,15 @@ class GeminiLiveProxy:
         self.on_error = on_error
         self.stats = stats or LiveModeStats()
         self._upstream_connector = upstream_connector or websockets.connect
+        self.runtime_policy = runtime_policy
 
-    def _scrub_text(self, text: str, *, model: str, events: list[AuditEvent]) -> str:
-        if not self.text_enabled or self.text_scrubber is None or not text:
+    def _should_bypass(self) -> bool:
+        return self.runtime_policy is not None and self.runtime_policy.should_bypass()
+
+    def _scrub_text(
+        self, text: str, *, model: str, events: list[AuditEvent], bypass: bool = False
+    ) -> str:
+        if bypass or not self.text_enabled or self.text_scrubber is None or not text:
             return text
         res = self.text_scrubber.scrub(text)
         counts: dict[tuple[str, bool], int] = {}
@@ -292,7 +300,11 @@ class GeminiLiveProxy:
         self.stats.record_text_scrubbed()
         return placeholder
 
-    def _scrub_json_strings(self, value: Any, *, model: str, events: list[AuditEvent]) -> Any:
+    def _scrub_json_strings(
+        self, value: Any, *, model: str, events: list[AuditEvent], bypass: bool = False
+    ) -> Any:
+        if bypass:
+            return value
         if isinstance(value, str):
             return self._scrub_text(value, model=model, events=events)
         if isinstance(value, list):
@@ -342,8 +354,9 @@ class GeminiLiveProxy:
         *,
         model: str,
         events: list[AuditEvent],
+        bypass: bool = False,
     ) -> tuple[dict[str, Any], bool]:
-        if not self.image_enabled:
+        if bypass or not self.image_enabled:
             return blob, False
         if self.image_redactor is None:
             if self.on_error == "passthrough":
@@ -370,7 +383,7 @@ class GeminiLiveProxy:
             logger.error("Audit write failed on Gemini Live (%s)", type(exc).__name__)
 
     def _handle_setup(
-        self, raw: Any, *, model: str, events: list[AuditEvent]
+        self, raw: Any, *, model: str, events: list[AuditEvent], bypass: bool = False
     ) -> tuple[dict[str, Any], str]:
         setup = _check_keys(raw, _ALLOWED_SETUP_KEYS, "setup")
         out = dict(setup)
@@ -378,7 +391,9 @@ class GeminiLiveProxy:
             model = setup["model"]
         sys_inst = setup.get("systemInstruction")
         if isinstance(sys_inst, str):
-            out["systemInstruction"] = self._scrub_text(sys_inst, model=model, events=events)
+            out["systemInstruction"] = self._scrub_text(
+                sys_inst, model=model, events=events, bypass=bypass
+            )
         elif isinstance(sys_inst, dict):
             inst = dict(sys_inst)
             parts = inst.get("parts")
@@ -389,7 +404,13 @@ class GeminiLiveProxy:
                     text = p.get("text")
                     if not isinstance(text, str):
                         raise _RejectedMessage("systemInstruction part text must be a string")
-                    new_parts.append({"text": self._scrub_text(text, model=model, events=events)})
+                    new_parts.append(
+                        {
+                            "text": self._scrub_text(
+                                text, model=model, events=events, bypass=bypass
+                            )
+                        }
+                    )
                 inst["parts"] = new_parts
             elif parts is not None:
                 raise _RejectedMessage("systemInstruction.parts must be a list")
@@ -399,7 +420,7 @@ class GeminiLiveProxy:
         return {"setup": out}, model
 
     def _handle_client_content(
-        self, raw: Any, *, model: str, events: list[AuditEvent]
+        self, raw: Any, *, model: str, events: list[AuditEvent], bypass: bool = False
     ) -> dict[str, Any]:
         content = _check_keys(raw, _ALLOWED_CLIENT_CONTENT_KEYS, "clientContent")
         out: dict[str, Any] = {}
@@ -433,7 +454,11 @@ class GeminiLiveProxy:
                         if not isinstance(p["text"], str):
                             raise _RejectedMessage("clientContent.part.text must be a string")
                         new_parts.append(
-                            {"text": self._scrub_text(p["text"], model=model, events=events)}
+                            {
+                                "text": self._scrub_text(
+                                    p["text"], model=model, events=events, bypass=bypass
+                                )
+                            }
                         )
                     elif "inlineData" in p:
                         blob = _check_blob(
@@ -443,7 +468,7 @@ class GeminiLiveProxy:
                         )
                         try:
                             redacted_blob, _ = self._redact_image_blob(
-                                blob, model=model, events=events
+                                blob, model=model, events=events, bypass=bypass
                             )
                         except RedactionError as exc:
                             raise _RejectedMessage(
@@ -459,7 +484,7 @@ class GeminiLiveProxy:
         return {"clientContent": out}
 
     def _handle_tool_response(
-        self, raw: Any, *, model: str, events: list[AuditEvent]
+        self, raw: Any, *, model: str, events: list[AuditEvent], bypass: bool = False
     ) -> dict[str, Any]:
         tool_resp = _check_keys(raw, _ALLOWED_TOOL_RESPONSE_KEYS, "toolResponse")
         responses = tool_resp.get("functionResponses")
@@ -471,7 +496,7 @@ class GeminiLiveProxy:
             new_fr = dict(fr)
             if "response" in fr:
                 new_fr["response"] = self._scrub_json_strings(
-                    fr["response"], model=model, events=events
+                    fr["response"], model=model, events=events, bypass=bypass
                 )
             new_responses.append(new_fr)
         return {"toolResponse": {"functionResponses": new_responses}}
@@ -541,17 +566,22 @@ class GeminiLiveProxy:
                 if blob is None:
                     return
                 events: list[AuditEvent] = []
-                try:
-                    redacted_blob, was_redacted = await asyncio.to_thread(
-                        self._redact_image_blob,
-                        blob,
-                        model=model_ref[0],
-                        events=events,
-                    )
-                except RedactionError as exc:
-                    self.stats.record_frame_dropped()
-                    logger.warning("Dropped live video frame (%s)", type(exc).__name__)
-                    continue
+                bypass = self._should_bypass()
+                if bypass:
+                    logger.warning("Bypassed live video frame (runtime policy paused)")
+                    redacted_blob, was_redacted = blob, False
+                else:
+                    try:
+                        redacted_blob, was_redacted = await asyncio.to_thread(
+                            self._redact_image_blob,
+                            blob,
+                            model=model_ref[0],
+                            events=events,
+                        )
+                    except RedactionError as exc:
+                        self.stats.record_frame_dropped()
+                        logger.warning("Dropped live video frame (%s)", type(exc).__name__)
+                        continue
                 await _send_upstream(json.dumps({"realtimeInput": {"video": redacted_blob}}))
                 self.stats.record_frame(redacted=was_redacted)
                 await self._flush_audit(events)
@@ -587,8 +617,9 @@ class GeminiLiveProxy:
 
                 events: list[AuditEvent] = []
                 if key == "setup":
+                    bypass = self._should_bypass()
                     processed, new_model = self._handle_setup(
-                        value, model=model_ref[0], events=events
+                        value, model=model_ref[0], events=events, bypass=bypass
                     )
                     model_ref[0] = new_model
                     await _send_upstream(json.dumps(processed))
@@ -606,7 +637,12 @@ class GeminiLiveProxy:
                         elif rt_key == "text":
                             if not isinstance(rt_val, str):
                                 raise _RejectedMessage("realtimeInput.text must be a string")
-                            scrubbed = self._scrub_text(rt_val, model=model_ref[0], events=events)
+                            scrubbed = self._scrub_text(
+                                rt_val,
+                                model=model_ref[0],
+                                events=events,
+                                bypass=self._should_bypass(),
+                            )
                             await _send_upstream(json.dumps({"realtimeInput": {"text": scrubbed}}))
                             await self._flush_audit(events)
                             events = []
@@ -630,17 +666,20 @@ class GeminiLiveProxy:
                             await _send_upstream(json.dumps({"realtimeInput": {rt_key: rt_val}}))
                 elif key == "clientContent":
                     # Process whole and in order; image redaction failure raises _RejectedMessage.
+                    bypass = self._should_bypass()
                     processed = await asyncio.to_thread(
                         self._handle_client_content,
                         value,
                         model=model_ref[0],
                         events=events,
+                        bypass=bypass,
                     )
                     await _send_upstream(json.dumps(processed))
                     await self._flush_audit(events)
                 elif key == "toolResponse":
+                    bypass = self._should_bypass()
                     processed = self._handle_tool_response(
-                        value, model=model_ref[0], events=events
+                        value, model=model_ref[0], events=events, bypass=bypass
                     )
                     await _send_upstream(json.dumps(processed))
                     await self._flush_audit(events)

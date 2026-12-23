@@ -187,6 +187,7 @@ def _wire_app(
     *,
     gemini_url: str = "https://mock-gemini.local",
     audit_logger: AuditLogger | None = None,
+    runtime_policy: Any = None,
 ) -> tuple[Any, GeminiLiveProxy]:
     from ghostglass.detector import SecretDetector
     from ghostglass.text_scrubber import TextScrubber
@@ -195,15 +196,18 @@ def _wire_app(
     detector = SecretDetector(cfg.rules)
     scrubber = TextScrubber(detector)
     backend = ocr_backend or _FakeOCRBackend()
-    redactor = ImageRedactor(backend, detector, cache_max_entries=0)
+    redactor = ImageRedactor(backend, detector, cache_max_entries=0, runtime_policy=runtime_policy)
     live = GeminiLiveProxy(
         gemini_base_url=cfg.upstreams.gemini,
         text_scrubber=scrubber,
         image_redactor=redactor,
         audit_logger=audit_logger,
         upstream_connector=fake_server.connector(),
+        runtime_policy=runtime_policy,
     )
-    app = create_app(cfg, gemini_live=live, audit_logger=audit_logger)
+    app = create_app(
+        cfg, gemini_live=live, audit_logger=audit_logger, runtime_policy=runtime_policy
+    )
     return app, live
 
 
@@ -493,3 +497,66 @@ async def test_v1beta_models_passthrough_and_other_rest_refused() -> None:
             )
             assert refused.status_code == 501
             assert "refused" in refused.json()["error"]["message"].lower()
+
+
+def test_runtime_policy_pause_and_allow_once_on_live() -> None:
+    from ghostglass.runtime_policy import RuntimePolicy
+
+    policy = RuntimePolicy()
+    fake = _FakeGeminiServer()
+    secret_text = "key=AKIAIOSFODNN7EXAMPLE"
+    img_b64 = _make_png_b64()
+    app, live = _wire_app(
+        fake,
+        ocr_backend=_FakeOCRBackend(text="AKIAIOSFODNN7EXAMPLE"),
+        runtime_policy=policy,
+    )
+
+    with TestClient(app) as client:
+        with client.websocket_connect(GEMINI_LIVE_WS_PATH) as ws:
+            # Paused: text and video pass through unredacted
+            policy.pause(60)
+            ws.send_json({"realtimeInput": {"text": secret_text}})
+            ws.send_json({"realtimeInput": {"video": {"mimeType": "image/png", "data": img_b64}}})
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and len(fake.received) < 2:
+                time.sleep(0.01)
+            assert len(fake.received) == 2
+            texts = [
+                m["realtimeInput"]["text"]
+                for _, m in fake.received
+                if "text" in m.get("realtimeInput", {})
+            ]
+            videos = [
+                m["realtimeInput"]["video"]["data"]
+                for _, m in fake.received
+                if "video" in m.get("realtimeInput", {})
+            ]
+            assert texts == [secret_text]
+            assert videos == [img_b64]
+
+            # Resumed: text and video are redacted again
+            policy.resume()
+            ws.send_json({"realtimeInput": {"text": secret_text}})
+            ws.send_json({"realtimeInput": {"video": {"mimeType": "image/png", "data": img_b64}}})
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and len(fake.received) < 4:
+                time.sleep(0.01)
+            assert len(fake.received) == 4
+            assert "AKIAIOSFODNN7EXAMPLE" not in fake.received[2][1]["realtimeInput"]["text"]
+            assert fake.received[3][1]["realtimeInput"]["video"]["data"] != img_b64
+
+            # Allow once lets the next matching frame through unmodified
+            pending = policy.list_pending()
+            assert len(pending) == 1
+            assert policy.allow_once(pending[0]["id"]) is not None
+            ws.send_json({"realtimeInput": {"video": {"mimeType": "image/png", "data": img_b64}}})
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and len(fake.received) < 5:
+                time.sleep(0.01)
+            assert len(fake.received) == 5
+            assert fake.received[4][1]["realtimeInput"]["video"]["data"] == img_b64
+            fake.close_with_replies()
+
+    assert live.stats.snapshot()["frames_forwarded"] == 3
+    assert live.stats.snapshot()["frames_redacted"] == 1
