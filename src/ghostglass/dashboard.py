@@ -44,6 +44,10 @@ _SHARED_CSS = """
     .btn:hover { background: var(--sunken); }
     .btn-primary { background: var(--ink); color: var(--surface); border-color: var(--ink); }
     .btn-primary:hover { opacity: 0.88; background: var(--ink); }
+    .btn-danger { color: var(--bad); border-color: var(--bad); }
+    .banner { border-left: 4px solid var(--warn); display: flex; align-items: center;
+      justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .banner strong { color: var(--warn); }
     :focus-visible { outline: 2px solid var(--data); outline-offset: 2px; }
 
     .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
@@ -151,9 +155,15 @@ DASHBOARD_HTML = (
       <div class="controls">
         <label class="toggle"><input type="checkbox" id="autoRefresh" checked /> Refresh every 5s</label>
         <button class="btn" id="refreshBtn" type="button">Refresh now</button>
+        <a class="btn" href="/settings">Settings</a>
         <a class="btn btn-primary" href="/dashboard/preview">Preview redaction</a>
       </div>
     </header>
+
+    <section class="card banner hidden" id="pauseBanner" role="alert">
+      <div><strong id="pauseTitle">Protection paused</strong> — <span class="muted" id="pauseDetail"></span></div>
+      <a class="btn" href="/settings">Manage in Settings</a>
+    </section>
 
     <section class="card status" id="status" role="status">
       <span class="status-icon" id="statusIcon" aria-hidden="true">…</span>
@@ -367,6 +377,18 @@ DASHBOARD_HTML = (
         .join("");
     }
 
+    function renderPauseBanner(rp) {
+      const banner = document.getElementById("pauseBanner");
+      if (!rp || rp.mode !== "paused") {
+        banner.classList.add("hidden");
+        return;
+      }
+      banner.classList.remove("hidden");
+      document.getElementById("pauseDetail").textContent = rp.pause_next_request
+        ? "Next request will pass through unredacted."
+        : `Resumes automatically in ${rp.remaining_seconds ?? 0}s.`;
+    }
+
     async function loadStats() {
       try {
         const res = await fetch("/api/dashboard/stats", { cache: "no-store" });
@@ -380,6 +402,7 @@ DASHBOARD_HTML = (
         document.getElementById("kpiCache").textContent =
           `${((s.cache_hit_rate ?? 0) * 100).toFixed(0)}%`;
         renderStatus(data.protection);
+        renderPauseBanner(data.runtime_policy);
         renderGeminiLive(data.gemini_live);
         renderDays(s.by_day);
         renderBars(s.by_category);
@@ -567,6 +590,204 @@ PREVIEW_HTML = (
       dropzone.classList.remove("dragover");
       testImageFile(e.dataTransfer?.files?.[0]);
     });
+  </script>
+</body>
+</html>
+"""
+)
+
+SETTINGS_HTML = (
+    """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GhostGlass — Settings</title>
+  <link rel="icon" type="image/png" href="/dashboard/icon.png" />
+  <style>
+"""
+    + _SHARED_CSS
+    + """
+    .status { display: flex; gap: 14px; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; border-left: 4px solid var(--good); }
+    .status[data-mode="paused"] { border-left-color: var(--warn); }
+    .pause-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .pending-row { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line); }
+    .pending-row:first-child { border-top: 0; padding-top: 2px; }
+    .mono { font-family: var(--mono); font-size: 0.78rem; }
+    .pill { display: inline-block; font-size: 0.72rem; padding: 1px 7px; border-radius: 999px;
+      border: 1px solid var(--line-2); color: var(--ink-2); margin-right: 4px; }
+    .msg { min-height: 1.2em; color: var(--ink-2); font-size: 0.82rem; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div>
+        <h1><img class="brand-icon" src="/dashboard/icon.png" alt="" width="28" height="28" />Settings</h1>
+        <span class="muted">In-memory overrides only. Restarting GhostGlass always resumes enforcing.</span>
+      </div>
+      <div class="controls">
+        <a class="btn" href="/dashboard">Back to dashboard</a>
+      </div>
+    </header>
+
+    <section class="card status" id="policyCard" data-mode="enforce">
+      <div>
+        <strong id="policyTitle">Protection is active</strong>
+        <div class="muted" id="policyDetail">All requests and screenshots are being inspected.</div>
+      </div>
+      <div class="pause-actions">
+        <button class="btn" type="button" data-pause="60">Pause 1m</button>
+        <button class="btn" type="button" data-pause="300">Pause 5m</button>
+        <button class="btn" type="button" data-pause="900">Pause 15m</button>
+        <button class="btn" type="button" id="pauseOnceBtn">Next request only</button>
+        <button class="btn btn-primary hidden" type="button" id="resumeBtn">Resume now</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2>Allow once queue</h2>
+        <span class="card-meta" id="pendingMeta">0 waiting</span>
+      </div>
+      <p class="muted" style="margin: 0 0 10px;">
+        Recently blocked or redacted items appear here for 5 minutes (metadata only, no secrets stored).
+        Granting <strong>Allow once</strong> lets the next matching retry through unmodified.
+      </p>
+      <div id="pendingList"><div class="empty">Nothing waiting right now.</div></div>
+      <div class="msg" id="feedback" role="status"></div>
+    </section>
+  </div>
+
+  <script>
+"""
+    + _SHARED_JS
+    + """
+    const feedback = document.getElementById("feedback");
+    const say = (text) => { feedback.textContent = text; };
+
+    function renderPolicy(s) {
+      const card = document.getElementById("policyCard");
+      const resumeBtn = document.getElementById("resumeBtn");
+      const paused = s && s.mode === "paused";
+      card.dataset.mode = paused ? "paused" : "enforce";
+      resumeBtn.classList.toggle("hidden", !paused);
+      if (!paused) {
+        document.getElementById("policyTitle").textContent = "Protection is active";
+        document.getElementById("policyDetail").textContent =
+          "All requests and screenshots are being inspected.";
+      } else if (s.pause_next_request) {
+        document.getElementById("policyTitle").textContent = "Paused for next request only";
+        document.getElementById("policyDetail").textContent =
+          "The next request will pass through unredacted, then protection resumes automatically.";
+      } else {
+        document.getElementById("policyTitle").textContent = "Protection is paused";
+        document.getElementById("policyDetail").textContent =
+          `Resumes automatically in ${s.remaining_seconds ?? 0}s.`;
+      }
+    }
+
+    function renderPending(items) {
+      document.getElementById("pendingMeta").textContent = `${items.length} waiting`;
+      const container = document.getElementById("pendingList");
+      if (!items.length) {
+        container.innerHTML = '<div class="empty">Nothing waiting right now.</div>';
+        return;
+      }
+      container.innerHTML = items.map((item) => {
+        const cats = (item.categories || []).map((c) => `<span class="pill">${escapeHtml(label(c))}</span>`).join("");
+        const route = item.route ? ` · <span class="mono">${escapeHtml(item.route)}</span>` : "";
+        return `
+          <div class="pending-row">
+            <div>
+              <div><strong>${escapeHtml(item.kind)}</strong> — ${escapeHtml(item.reason)}${route}</div>
+              <div class="muted"><span class="mono">${escapeHtml(item.sha256_prefix)}</span> · expires in ${escapeHtml(item.expires_in_seconds)}s ${cats}</div>
+            </div>
+            <div class="pause-actions">
+              <button class="btn btn-primary" type="button" data-allow="${escapeHtml(item.id)}">Allow once</button>
+              <button class="btn btn-danger" type="button" data-dismiss="${escapeHtml(item.id)}">Dismiss</button>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    async function refresh() {
+      const [sRes, pRes] = await Promise.all([
+        fetch("/api/settings", { cache: "no-store" }),
+        fetch("/api/settings/pending", { cache: "no-store" }),
+      ]);
+      if (sRes.ok) renderPolicy(await sRes.json());
+      if (pRes.ok) renderPending((await pRes.json()).items || []);
+    }
+
+    async function postJson(url, body) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : "{}",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error?.message || `HTTP ${res.status}`);
+      }
+      return res.json();
+    }
+
+    document.querySelectorAll("[data-pause]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await postJson("/api/settings/pause", { duration_seconds: Number(btn.dataset.pause) });
+          say("Protection paused.");
+          await refresh();
+        } catch (err) {
+          say(`Error: ${err.message}`);
+        }
+      });
+    });
+
+    document.getElementById("pauseOnceBtn").addEventListener("click", async () => {
+      try {
+        await postJson("/api/settings/pause", { next_request_only: true });
+        say("Next request will pass through unredacted.");
+        await refresh();
+      } catch (err) {
+        say(`Error: ${err.message}`);
+      }
+    });
+
+    document.getElementById("resumeBtn").addEventListener("click", async () => {
+      try {
+        await postJson("/api/settings/resume");
+        say("Protection resumed.");
+        await refresh();
+      } catch (err) {
+        say(`Error: ${err.message}`);
+      }
+    });
+
+    document.getElementById("pendingList").addEventListener("click", async (e) => {
+      const allowId = e.target?.dataset?.allow;
+      const dismissId = e.target?.dataset?.dismiss;
+      try {
+        if (allowId) {
+          await postJson(`/api/settings/allow-once/${encodeURIComponent(allowId)}`);
+          say("Allowed once — retry the matching request or image.");
+          await refresh();
+        } else if (dismissId) {
+          const res = await fetch(`/api/settings/pending/${encodeURIComponent(dismissId)}`, { method: "DELETE" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          say("Dismissed.");
+          await refresh();
+        }
+      } catch (err) {
+        say(`Error: ${err.message}`);
+      }
+    });
+
+    refresh();
+    setInterval(refresh, 3000);
   </script>
 </body>
 </html>

@@ -21,7 +21,7 @@ from starlette.background import BackgroundTask
 from ghostglass import __version__
 from ghostglass.audit import AuditLogger, empty_summary
 from ghostglass.config import GhostGlassConfig
-from ghostglass.dashboard import DASHBOARD_HTML, PREVIEW_HTML
+from ghostglass.dashboard import DASHBOARD_HTML, PREVIEW_HTML, SETTINGS_HTML
 from ghostglass.detector import SecretDetector
 from ghostglass.gemini_live import GEMINI_LIVE_WS_PATH, GeminiLiveProxy
 from ghostglass.image_redactor import ImageRedactor, RedactionError
@@ -173,6 +173,18 @@ def create_app(
     @app.get("/dashboard/preview", response_class=HTMLResponse)
     async def dashboard_preview_page() -> HTMLResponse:
         return HTMLResponse(content=PREVIEW_HTML)
+
+    @app.get("/settings", response_class=HTMLResponse)
+    async def settings_page() -> HTMLResponse:
+        resp = HTMLResponse(content=SETTINGS_HTML)
+        resp.set_cookie(
+            key="ghostglass_control",
+            value=policy.control_token,
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+        return resp
 
     @app.get("/api/dashboard/stats")
     async def dashboard_stats() -> JSONResponse:
