@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import copy
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -11,6 +11,11 @@ from ghostglass.image_redactor import ImageRedactor, RedactedBox, RedactionError
 from ghostglass.text_scrubber import TextScrubber
 
 _DATA_URI_RE = re.compile(r"^data:([^;,]+);base64,(.+)$", re.DOTALL)
+# Protocol identifiers and provider-signed blobs, never user content.
+_OPAQUE_KEYS = frozenset(
+    {"type", "role", "id", "call_id", "tool_use_id", "tool_call_id", "model", "signature",
+     "encrypted_content"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,153 +140,86 @@ class PayloadWalker:
         )
         return f"data:{res.media_type};base64,{new_b64}"
 
-    def _walk_openai_content(
+    def _redact_base64_source(
         self,
-        content: Any,
+        source: dict[str, Any],
         *,
         endpoint: str,
         model: str,
         events: list[AuditEvent],
-    ) -> Any:
-        if isinstance(content, str):
-            return self._scrub_text(content, endpoint=endpoint, model=model, events=events)
-        if not isinstance(content, list):
-            return content
+    ) -> dict[str, Any]:
+        if not self.image_enabled or self.image_redactor is None:
+            return source
+        new_b64, res = self.image_redactor.redact_base64(
+            source["data"], media_type_hint=source.get("media_type")
+        )
+        self._record_image_boxes(
+            res.boxes,
+            endpoint=endpoint,
+            model=model,
+            latency_ms=res.latency_ms,
+            cache_hit=res.cache_hit,
+            events=events,
+        )
+        return {**source, "data": new_b64, "media_type": res.media_type}
 
-        out: list[Any] = []
-        for part in content:
-            if not isinstance(part, dict):
-                out.append(part)
-                continue
-            ptype = part.get("type")
-            if ptype in {"text", "input_text"} and isinstance(part.get("text"), str):
-                part = dict(part)
-                part["text"] = self._scrub_text(
-                    part["text"], endpoint=endpoint, model=model, events=events
-                )
-            elif ptype in {"image_url", "input_image"}:
-                part = dict(part)
-                img_field = part.get("image_url")
-                if isinstance(img_field, str):
-                    part["image_url"] = self._redact_image_url_value(
-                        img_field, endpoint=endpoint, model=model, events=events
-                    )
-                elif isinstance(img_field, dict) and isinstance(img_field.get("url"), str):
-                    img_dict = dict(img_field)
-                    img_dict["url"] = self._redact_image_url_value(
-                        img_dict["url"], endpoint=endpoint, model=model, events=events
-                    )
-                    part["image_url"] = img_dict
-            out.append(part)
-        return out
+    def _walk_json_string(self, value: str, **ctx: Any) -> str:
+        """Scrub a JSON-encoded argument string without breaking its syntax."""
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return self._scrub_text(value, **ctx)
+        if not isinstance(parsed, (dict, list)):
+            return self._scrub_text(value, **ctx)
+        walked = self._walk(parsed, **ctx)
+        return value if walked == parsed else json.dumps(walked)
 
-    def _walk_anthropic_blocks(
-        self,
-        content: Any,
-        *,
-        endpoint: str,
-        model: str,
-        events: list[AuditEvent],
-    ) -> Any:
-        if isinstance(content, str):
-            return self._scrub_text(content, endpoint=endpoint, model=model, events=events)
-        if not isinstance(content, list):
-            return content
+    def _walk(self, node: Any, **ctx: Any) -> Any:
+        """Recursively redact every string and image, including in unknown block types."""
+        if isinstance(node, str):
+            if node.startswith("data:image/"):
+                return self._redact_image_url_value(node, **ctx)
+            return self._scrub_text(node, **ctx)
+        if isinstance(node, list):
+            return [self._walk(item, **ctx) for item in node]
+        if not isinstance(node, dict):
+            return node
 
-        out: list[Any] = []
-        for block in content:
-            if not isinstance(block, dict):
-                out.append(block)
-                continue
-            btype = block.get("type")
-            if btype == "text" and isinstance(block.get("text"), str):
-                block = dict(block)
-                block["text"] = self._scrub_text(
-                    block["text"], endpoint=endpoint, model=model, events=events
-                )
-            elif btype == "image" and isinstance(block.get("source"), dict):
-                source = dict(block["source"])
-                if source.get("type") == "base64" and isinstance(source.get("data"), str):
-                    if self.image_enabled and self.image_redactor is not None:
-                        new_b64, res = self.image_redactor.redact_base64(
-                            source["data"],
-                            media_type_hint=source.get("media_type"),
-                        )
-                        source["data"] = new_b64
-                        source["media_type"] = res.media_type
-                        self._record_image_boxes(
-                            res.boxes,
-                            endpoint=endpoint,
-                            model=model,
-                            latency_ms=res.latency_ms,
-                            cache_hit=res.cache_hit,
-                            events=events,
-                        )
-                elif source.get("type") == "url" and isinstance(source.get("url"), str):
-                    source["url"] = self._redact_image_url_value(
-                        source["url"], endpoint=endpoint, model=model, events=events
-                    )
-                block = dict(block)
-                block["source"] = source
-            elif btype == "tool_result" and "content" in block:
-                block = dict(block)
-                block["content"] = self._walk_anthropic_blocks(
-                    block["content"], endpoint=endpoint, model=model, events=events
-                )
-            out.append(block)
+        kind = node.get("type")
+        # Signed by the model provider: editing them makes the upstream reject the request.
+        if kind in ("thinking", "redacted_thinking"):
+            return node
+
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key in _OPAQUE_KEYS and isinstance(value, str):
+                out[key] = value
+            elif key == "image_url" and isinstance(value, str):
+                out[key] = self._redact_image_url_value(value, **ctx)
+            elif key == "image_url" and isinstance(value, dict) and "url" in value:
+                url = value["url"]
+                if isinstance(url, str):
+                    url = self._redact_image_url_value(url, **ctx)
+                out[key] = {**value, "url": url}
+            elif key == "source" and isinstance(value, dict) and value.get("type") == "base64":
+                if kind == "image" and isinstance(value.get("data"), str):
+                    out[key] = self._redact_base64_source(value, **ctx)
+                else:
+                    out[key] = value
+            elif key == "source" and isinstance(value, dict) and value.get("type") == "url":
+                url = value.get("url")
+                if isinstance(url, str):
+                    url = self._redact_image_url_value(url, **ctx)
+                out[key] = {**value, "url": url}
+            elif key == "arguments" and isinstance(value, str):
+                out[key] = self._walk_json_string(value, **ctx)
+            else:
+                out[key] = self._walk(value, **ctx)
         return out
 
     def process(self, path: str, payload: dict[str, Any]) -> WalkResult:
-        """Return a redacted deep copy of payload along with metadata-only audit events."""
-        out = copy.deepcopy(payload)
-        model = str(out.get("model", "unknown"))
+        """Return a redacted copy of payload along with metadata-only audit events."""
         events: list[AuditEvent] = []
-
-        if path == "/v1/chat/completions":
-            messages = out.get("messages")
-            if isinstance(messages, list):
-                for msg in messages:
-                    if isinstance(msg, dict) and "content" in msg:
-                        msg["content"] = self._walk_openai_content(
-                            msg["content"], endpoint=path, model=model, events=events
-                        )
-        elif path == "/v1/responses":
-            if isinstance(out.get("instructions"), str):
-                out["instructions"] = self._scrub_text(
-                    out["instructions"], endpoint=path, model=model, events=events
-                )
-            inp = out.get("input")
-            if isinstance(inp, str):
-                out["input"] = self._scrub_text(inp, endpoint=path, model=model, events=events)
-            elif isinstance(inp, list):
-                for item in inp:
-                    if not isinstance(item, dict):
-                        continue
-                    if "content" in item:
-                        item["content"] = self._walk_openai_content(
-                            item["content"], endpoint=path, model=model, events=events
-                        )
-                    output = item.get("output")
-                    if item.get("type") == "computer_call_output" and isinstance(output, dict):
-                        if isinstance(output.get("image_url"), str):
-                            output["image_url"] = self._redact_image_url_value(
-                                output["image_url"], endpoint=path, model=model, events=events
-                            )
-                    if item.get("type") == "function_call_output" and "output" in item:
-                        item["output"] = self._walk_openai_content(
-                            item["output"], endpoint=path, model=model, events=events
-                        )
-        elif path == "/v1/messages":
-            if "system" in out:
-                out["system"] = self._walk_anthropic_blocks(
-                    out["system"], endpoint=path, model=model, events=events
-                )
-            messages = out.get("messages")
-            if isinstance(messages, list):
-                for msg in messages:
-                    if isinstance(msg, dict) and "content" in msg:
-                        msg["content"] = self._walk_anthropic_blocks(
-                            msg["content"], endpoint=path, model=model, events=events
-                        )
-
+        model = str(payload.get("model", "unknown"))
+        out = self._walk(payload, endpoint=path, model=model, events=events)
         return WalkResult(payload=out, events=events)

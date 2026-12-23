@@ -189,3 +189,45 @@ def test_responses_computer_call_output_screenshot_is_redacted() -> None:
     }
     res = walker.process("/v1/responses", payload)
     assert res.payload["input"][0]["output"]["image_url"] != url
+
+
+_AWS = "AKIA" + "IOSFODNN7EXAMPLE"
+
+
+@pytest.mark.parametrize(
+    ("path", "payload"),
+    [
+        ("/v1/responses", {"input": [{"type": "function_call", "arguments": f'{{"k":"{_AWS}"}}'}]}),
+        (
+            "/v1/responses",
+            {"input": [{"role": "assistant", "content": [{"type": "output_text", "text": _AWS}]}]},
+        ),
+        (
+            "/v1/chat/completions",
+            {"messages": [{"tool_calls": [{"function": {"arguments": _AWS}}]}]},
+        ),
+        (
+            "/v1/messages",
+            {"messages": [{"content": [{"type": "tool_use", "input": {"cmd": [_AWS]}}]}]},
+        ),
+        (
+            "/v1/messages",
+            {
+                "messages": [
+                    {"content": [{"type": "document", "source": {"type": "text", "data": _AWS}}]}
+                ]
+            },
+        ),
+        ("/v1/messages", {"messages": [{"content": [{"type": "future_block", "body": _AWS}]}]}),
+    ],
+)
+def test_secret_is_redacted_from_every_text_field(path: str, payload: dict) -> None:
+    res = _make_walker("clean").process(path, payload)
+    assert _AWS not in str(res.payload)
+
+
+def test_opaque_fields_are_left_untouched() -> None:
+    thinking = {"type": "thinking", "thinking": f"saw {_AWS}", "signature": "sig"}
+    payload = {"messages": [{"role": "assistant", "content": [thinking]}]}
+    res = _make_walker("clean").process("/v1/messages", payload)
+    assert res.payload == payload
