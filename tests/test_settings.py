@@ -89,7 +89,32 @@ async def test_settings_auth_rejects_missing_token_and_cross_origin() -> None:
             page = await client.get("/settings")
             assert page.status_code == 200
             assert "Allow once queue" in page.text
-            assert "ghostglass_control" in page.cookies
+            assert "Unlock controls" in page.text
+            # Opening /settings alone must NEVER grant the control cookie.
+            assert "ghostglass_control" not in page.cookies
+            assert (await client.get("/api/settings")).json()["unlocked"] is False
+
+            # Unlock endpoint rejects wrong token and cross-origin requests.
+            assert (
+                await client.post("/api/settings/unlock", json={"token": "wrong"})
+            ).status_code == 403
+            assert (
+                await client.post(
+                    "/api/settings/unlock",
+                    json={"token": "secret-token"},
+                    headers={"Origin": "https://evil.example"},
+                )
+            ).status_code == 403
+
+            # Valid token unlocks and sets the HttpOnly cookie for subsequent requests.
+            unlocked = await client.post("/api/settings/unlock", json={"token": "secret-token"})
+            assert unlocked.status_code == 200
+            assert unlocked.json()["unlocked"] is True
+            assert "ghostglass_control" in unlocked.cookies
+            assert (await client.get("/api/settings")).json()["unlocked"] is True
+            paused = await client.post("/api/settings/pause", json={"duration_seconds": 60})
+            assert paused.status_code == 200
+            assert paused.json()["mode"] == "paused"
 
 
 @pytest.mark.asyncio

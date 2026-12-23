@@ -619,6 +619,9 @@ SETTINGS_HTML = (
     .pill { display: inline-block; font-size: 0.72rem; padding: 1px 7px; border-radius: 999px;
       border: 1px solid var(--line-2); color: var(--ink-2); margin-right: 4px; }
     .msg { min-height: 1.2em; color: var(--ink-2); font-size: 0.82rem; margin-top: 8px; }
+    .unlock-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+    .token-input { font: 0.85rem var(--mono); color: var(--ink); background: var(--sunken);
+      border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 10px; min-width: 240px; flex: 1; }
   </style>
 </head>
 <body>
@@ -632,6 +635,18 @@ SETTINGS_HTML = (
         <a class="btn" href="/dashboard">Back to dashboard</a>
       </div>
     </header>
+
+    <section class="card" id="unlockCard">
+      <strong>Unlock controls</strong>
+      <div class="muted">
+        Enter the control token printed when <code>ghostglass serve</code> started (or open the full link with <code>#token</code>).
+      </div>
+      <form class="unlock-row" id="unlockForm">
+        <input class="token-input" id="tokenInput" type="password" autocomplete="off" placeholder="Paste control token" />
+        <button class="btn btn-primary" type="submit">Unlock</button>
+      </form>
+      <div class="msg" id="unlockMsg" role="status"></div>
+    </section>
 
     <section class="card status" id="policyCard" data-mode="enforce">
       <div>
@@ -666,9 +681,37 @@ SETTINGS_HTML = (
     + _SHARED_JS
     + """
     const feedback = document.getElementById("feedback");
+    const unlockCard = document.getElementById("unlockCard");
+    const unlockMsg = document.getElementById("unlockMsg");
     const say = (text) => { feedback.textContent = text; };
+    let isUnlocked = false;
+
+    function setUnlocked(unlocked) {
+      isUnlocked = Boolean(unlocked);
+      unlockCard.classList.toggle("hidden", isUnlocked);
+      document.querySelectorAll("[data-pause], #pauseOnceBtn, #resumeBtn").forEach((el) => {
+        el.disabled = !isUnlocked;
+      });
+    }
+
+    async function unlockWithToken(token) {
+      const res = await fetch("/api/settings/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error?.message || `HTTP ${res.status}`);
+      }
+      setUnlocked(true);
+      unlockMsg.textContent = "";
+      say("Controls unlocked.");
+      await refresh();
+    }
 
     function renderPolicy(s) {
+      setUnlocked(s && s.unlocked);
       const card = document.getElementById("policyCard");
       const resumeBtn = document.getElementById("resumeBtn");
       const paused = s && s.mode === "paused";
@@ -706,8 +749,8 @@ SETTINGS_HTML = (
               <div class="muted"><span class="mono">${escapeHtml(item.sha256_prefix)}</span> · expires in ${escapeHtml(item.expires_in_seconds)}s ${cats}</div>
             </div>
             <div class="pause-actions">
-              <button class="btn btn-primary" type="button" data-allow="${escapeHtml(item.id)}">Allow once</button>
-              <button class="btn btn-danger" type="button" data-dismiss="${escapeHtml(item.id)}">Dismiss</button>
+              <button class="btn btn-primary" type="button" data-allow="${escapeHtml(item.id)}"${isUnlocked ? "" : " disabled"}>Allow once</button>
+              <button class="btn btn-danger" type="button" data-dismiss="${escapeHtml(item.id)}"${isUnlocked ? "" : " disabled"}>Dismiss</button>
             </div>
           </div>`;
       }).join("");
@@ -786,7 +829,35 @@ SETTINGS_HTML = (
       }
     });
 
-    refresh();
+    document.getElementById("unlockForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("tokenInput");
+      const token = input.value.trim();
+      if (!token) {
+        unlockMsg.textContent = "Paste the control token from your terminal.";
+        return;
+      }
+      try {
+        await unlockWithToken(token);
+        input.value = "";
+      } catch (err) {
+        unlockMsg.textContent = `Error: ${err.message}`;
+      }
+    });
+
+    (async () => {
+      const hashToken = location.hash ? location.hash.slice(1).trim() : "";
+      if (hashToken) {
+        history.replaceState(null, "", location.pathname + location.search);
+        try {
+          await unlockWithToken(hashToken);
+          return;
+        } catch (err) {
+          unlockMsg.textContent = `Link token invalid: ${err.message}`;
+        }
+      }
+      await refresh();
+    })();
     setInterval(refresh, 3000);
   </script>
 </body>

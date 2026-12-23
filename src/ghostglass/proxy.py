@@ -120,18 +120,12 @@ def create_app(
     policy = runtime_policy or RuntimePolicy()
 
     def _check_settings_auth(request: Request) -> JSONResponse | None:
-        origin = request.headers.get("origin")
-        if origin:
-            origin_host = urlsplit(origin).hostname
-            if origin_host not in {"127.0.0.1", "localhost", "::1"}:
-                return JSONResponse(
-                    status_code=403,
-                    content={"error": {"message": "Cross-origin settings change rejected"}},
-                )
-        provided = request.headers.get("x-ghostglass-token") or request.cookies.get(
-            "ghostglass_control"
-        )
-        if not provided or not secrets.compare_digest(provided, policy.control_token):
+        if not _is_origin_allowed(request):
+            return JSONResponse(
+                status_code=403,
+                content={"error": {"message": "Cross-origin settings change rejected"}},
+            )
+        if not _is_settings_unlocked(request):
             return JSONResponse(
                 status_code=403,
                 content={"error": {"message": "Missing or invalid GhostGlass control token"}},
@@ -152,6 +146,19 @@ def create_app(
         version=__version__,
         lifespan=lifespan,
     )
+    app.state.runtime_policy = policy
+
+    def _is_origin_allowed(request: Request) -> bool:
+        origin = request.headers.get("origin")
+        if not origin:
+            return True
+        return urlsplit(origin).hostname in {"127.0.0.1", "localhost", "::1"}
+
+    def _is_settings_unlocked(request: Request) -> bool:
+        provided = request.headers.get("x-ghostglass-token") or request.cookies.get(
+            "ghostglass_control"
+        )
+        return bool(provided and secrets.compare_digest(provided, policy.control_token))
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -176,7 +183,26 @@ def create_app(
 
     @app.get("/settings", response_class=HTMLResponse)
     async def settings_page() -> HTMLResponse:
-        resp = HTMLResponse(content=SETTINGS_HTML)
+        return HTMLResponse(content=SETTINGS_HTML)
+
+    @app.post("/api/settings/unlock")
+    async def settings_unlock(request: Request) -> JSONResponse:
+        if not _is_origin_allowed(request):
+            return JSONResponse(
+                status_code=403,
+                content={"error": {"message": "Cross-origin settings unlock rejected"}},
+            )
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        token = body.get("token") if isinstance(body, dict) else None
+        if not isinstance(token, str) or not secrets.compare_digest(token, policy.control_token):
+            return JSONResponse(
+                status_code=403,
+                content={"error": {"message": "Invalid control token"}},
+            )
+        resp = JSONResponse({"unlocked": True, **policy.snapshot()})
         resp.set_cookie(
             key="ghostglass_control",
             value=policy.control_token,
@@ -207,8 +233,8 @@ def create_app(
         return JSONResponse(data)
 
     @app.get("/api/settings")
-    async def settings_state() -> JSONResponse:
-        return JSONResponse(policy.snapshot())
+    async def settings_state(request: Request) -> JSONResponse:
+        return JSONResponse({"unlocked": _is_settings_unlocked(request), **policy.snapshot()})
 
     @app.post("/api/settings/pause")
     async def settings_pause(request: Request) -> JSONResponse:

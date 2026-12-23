@@ -39,6 +39,11 @@ def load_cli_config(explicit: str | None = None) -> GhostGlassConfig:
 def _cmd_serve(args: argparse.Namespace) -> int:
     cfg = load_cli_config(args.config)
     app = build_wired_app(cfg)
+    token = app.state.runtime_policy.control_token
+    base = f"http://{cfg.server.host}:{cfg.server.port}"
+    print(f"GhostGlass dashboard: {base}/dashboard", file=sys.stderr)
+    print(f"GhostGlass settings:  {base}/settings#{token}", file=sys.stderr)
+    print(f"Control token:        {token}", file=sys.stderr)
     uvicorn.run(app, host=cfg.server.host, port=cfg.server.port)
     return 0
 
