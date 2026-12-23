@@ -98,7 +98,7 @@ End-to-end CLI test on `fixtures/terminal_dark_1x.png` caught **3/3 secrets** (t
 ## Known Limitations
 - Redaction is best-effort pattern matching over OCR text. Secrets with no recognisable prefix or nearby label, and text OCR misreads, can get through. Check your own screens with the dashboard.
 - Only the listed endpoints are proxied: the three message APIs, `/v1/messages/count_tokens` and `GET /v1/models`.
-- Not yet verified against a live computer-use agent.
+- Live-tested only with Freefall and a local model (`qwen3-vl:4b-instruct` via Ollama) on a test page. Not yet tested with cloud models.
 - Works transparently for API/OSS agents configured via custom base URLs; **cannot** directly intercept OS-native screen capture agents (e.g., OpenAI Skydive).
 
 ## Development & Tests
