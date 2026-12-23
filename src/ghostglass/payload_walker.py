@@ -261,6 +261,12 @@ class PayloadWalker:
                         item["content"] = self._walk_openai_content(
                             item["content"], endpoint=path, model=model, events=events
                         )
+                    output = item.get("output")
+                    if item.get("type") == "computer_call_output" and isinstance(output, dict):
+                        if isinstance(output.get("image_url"), str):
+                            output["image_url"] = self._redact_image_url_value(
+                                output["image_url"], endpoint=path, model=model, events=events
+                            )
                     if item.get("type") == "function_call_output" and "output" in item:
                         item["output"] = self._walk_openai_content(
                             item["output"], endpoint=path, model=model, events=events

@@ -173,3 +173,19 @@ def test_remote_image_url_blocked_by_default() -> None:
     }
     with pytest.raises(RedactionError):
         walker.process("/v1/chat/completions", payload)
+
+
+def test_responses_computer_call_output_screenshot_is_redacted() -> None:
+    walker = _make_walker("AKIA" + "IOSFODNN7EXAMPLE")
+    url = f"data:image/png;base64,{_png_b64()}"
+    payload = {
+        "input": [
+            {
+                "type": "computer_call_output",
+                "call_id": "c1",
+                "output": {"type": "computer_screenshot", "image_url": url},
+            }
+        ]
+    }
+    res = walker.process("/v1/responses", payload)
+    assert res.payload["input"][0]["output"]["image_url"] != url
