@@ -11,7 +11,7 @@ One-command install (sets up `.venv`, compiles the native macOS Vision worker, a
 .venv/bin/ghostglass serve
 ```
 
-Verify redaction visually at **`http://127.0.0.1:8080/dashboard`** (zero-dependency local dashboard with live stats, category breakdown, recent metadata-only events, and a drag-and-drop image test lab), or from the CLI:
+Verify redaction visually at **`http://127.0.0.1:8080/dashboard`** (zero-dependency local dashboard showing whether protection is on, daily and per-category counts, recent metadata-only events, and a drag-and-drop compare view for testing screenshots), or from the CLI:
 
 ```bash
 .venv/bin/ghostglass test fixtures/terminal_dark_1x.png --out /tmp/redacted.png --record-audit
@@ -51,7 +51,8 @@ Configure your agent with a custom base URL pointing to `http://127.0.0.1:8080`:
 Auth and version headers (`Authorization`, `x-api-key`, `anthropic-version`, `anthropic-beta`, `OpenAI-Organization`, `OpenAI-Project`) are forwarded upstream, and SSE streaming responses pass through untouched.
 
 ## Security Model
-- **Fail-closed by default:** `redaction.on_error: "block"` returns HTTP `422`/`502` on OCR errors, corrupt images, or blocked remote `http(s)` image URLs.
+- **Fail-closed by default:** `redaction.on_error: "block"` returns HTTP `422`/`502` on OCR errors and on anything that cannot be inspected: corrupt or animated images, images with no OCR backend, remote image URLs, PDF/file and audio attachments.
+- **Everything is scanned:** every string in a request is checked, including tool call arguments and unknown block types. Provider-signed `thinking` blocks are forwarded unchanged.
 - **Zero-secret audit logging:** SQLite/JSONL audit logs record only `timestamp`, `endpoint`, `model`, `media_type`, `category`, `count`, `latency_ms`, `cache_hit`, and optional `bbox`—never raw secrets, prompts, or unredacted images.
 - **Sub-string opaque boxes:** Uses macOS Vision `boundingBox(for: range)` with `usesLanguageCorrection = false` so adjacent clickable UI remains untouched.
 - **EXIF & format preservation:** Normalizes EXIF orientation before OCR, preserves exact `W×H` dimensions, and keeps JPEG frames as JPEG to avoid API payload bloat.
@@ -69,8 +70,10 @@ Warm persistent `vision_worker` (`scripts/bench_ocr.py` on 6 fixtures / 17 synth
 End-to-end CLI test on `fixtures/terminal_dark_1x.png` caught **3/3 secrets** (the 1 OCR-mutated token was still caught by the OCR-tolerant `KEY=value` heuristic as `GENERIC_SECRET`), and `fixtures/billing_page.jpg` caught **4/4 PII items** while leaving the `"Save Changes"` button untouched.
 
 ## Known Limitations
+- Redaction is best-effort pattern matching over OCR text. Secrets with no recognisable prefix or nearby label, and text OCR misreads, can get through. Check your own screens with the dashboard.
+- Only the listed endpoints are proxied: the three message APIs, `/v1/messages/count_tokens` and `GET /v1/models`.
+- Not yet verified against a live computer-use agent.
 - Works transparently for API/OSS agents configured via custom base URLs; **cannot** directly intercept OS-native screen capture agents (e.g., OpenAI Skydive).
-- Local web inspector UI is intentionally deferred from v0.1; use `ghostglass test --out ...` and `ghostglass stats`.
 
 ## Development & Tests
 ```bash

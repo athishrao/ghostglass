@@ -75,3 +75,10 @@ This file is the live trail of work done so any agent (or future session) can pi
 - Mounted `GET /dashboard`, `GET /api/dashboard/stats`, and `POST /api/dashboard/test-image` in `src/ghostglass/proxy.py`.
 - Added `tests/test_dashboard.py` and updated `README.md`.
 - Verified: `.venv/bin/ruff check src tests scripts` clean, `.venv/bin/pytest -v` → **30 passed in 0.77s**.
+
+### 2026-12-22 — Code review fixes (branch `fix/review-findings`)
+- Walker now scans every string (not a field list), including `computer_call_output` screenshots; uninspectable content is blocked under `on_error: block`.
+- Detector: whole PEM blocks, JSON/quoted values, card + expiry, overlaps, word-based key names; new `layout.py` handles labels and wrapped tokens across OCR lines.
+- Added `count_tokens`, `GET /v1/models`, off-event-loop OCR, cwd-independent paths; dashboard redesign with protection status.
+- Added real Vision OCR tests (`tests/test_vision_real.py`, skipped without `bin/vision_worker`).
+- Still open: live agent test, precision benchmark, CI, license.
