@@ -14,6 +14,7 @@ from typing import Literal
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from ghostglass.detector import Finding, SecretDetector
+from ghostglass.layout import find_in_lines
 from ghostglass.ocr.base import NormalizedBBox, OCRBackend, OCRError, OCRLine
 
 
@@ -286,8 +287,7 @@ class ImageRedactor:
             raise RedactionError(f"OCR backend error: {exc}") from exc
 
         raw_boxes: list[RedactedBox] = []
-        for line in ocr_result.lines:
-            findings = self.detector.detect(line.text)
+        for line, findings in find_in_lines(ocr_result.lines, self.detector):
             for finding in findings:
                 px_bbox = _resolve_finding_bbox(line, finding, width, height)
                 padded = _pad_bbox(px_bbox, self.box_padding_px, width, height)

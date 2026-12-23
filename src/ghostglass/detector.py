@@ -154,7 +154,12 @@ BUILTIN_RULES: tuple[_PatternRule, ...] = (
     _PatternRule(
         "pem_private_key",
         "PRIVATE_KEY",
-        re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+        # Whole block; to end of text if the END line is missing. OCR mangles the dashes.
+        re.compile(
+            r"[-–—]{2,}\s?BEGIN [A-Z0-9 ]*PRIVATE KEY[-–—]*"
+            r"(?:.*?[-–—]+\s?END [A-Z0-9 ]*PRIVATE KEY[-–—]*|.*)",
+            re.DOTALL,
+        ),
     ),
     _PatternRule(
         "bearer_token",

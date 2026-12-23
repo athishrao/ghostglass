@@ -137,3 +137,35 @@ def test_fail_closed_vs_passthrough_on_ocr_error() -> None:
     res = permissive.redact_bytes(raw)
     assert res.image_bytes == raw
     assert res.boxes == []
+
+
+def _line(text: str, row: int, x: float = 0.05, width: float = 0.5) -> OCRLine:
+    """A line at `row` (0 = top) on an 800x400 image."""
+    return OCRLine(
+        text=text,
+        confidence=0.99,
+        bbox=NormalizedBBox(x=x, y=0.85 - row * 0.1, width=width, height=0.08),
+    )
+
+
+def _boxed_rows(lines: list[OCRLine]) -> set[int]:
+    """Rows of `lines` whose centre pixel was painted over."""
+    result = ImageRedactor(_FakeOCRBackend(lines)).redact_bytes(_make_sample_png(800, 400))
+    rows = set()
+    for row, line in enumerate(lines):
+        x0, y0, x1, y1 = line.bbox.to_pixel_bbox(800, 400)
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        if any(b.bbox[0] <= cx <= b.bbox[2] and b.bbox[1] <= cy <= b.bbox[3] for b in result.boxes):
+            rows.add(row)
+    return rows
+
+
+def test_private_key_block_is_painted_across_lines() -> None:
+    lines = [
+        _line("---BEGIN RSA PRIVATE KEY———-", 0),
+        _line("MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn", 1),
+        _line("kWq8Rk2pLmN9vTzYbQ4cHdEeFfGgHh", 2),
+        _line("-END RSA PRIVATE KEY-", 3),
+        _line("Submit Order", 4),
+    ]
+    assert _boxed_rows(lines) == {0, 1, 2, 3}

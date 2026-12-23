@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ghostglass.config import RulesConfig
 from ghostglass.detector import SecretDetector, shannon_entropy
 from ghostglass.text_scrubber import TextScrubber
@@ -101,3 +103,23 @@ def test_text_scrubber_is_deterministic_across_turns() -> None:
 def test_shannon_entropy_distinguishes_random_vs_plain() -> None:
     assert shannon_entropy("aaaaaaaaaa") == 0.0
     assert shannon_entropy("aB3$xY9!mK2@qW7") > 3.5
+
+
+_PEM_BODY = "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"-----BEGIN RSA PRIVATE KEY-----\n{_PEM_BODY}\n-----END RSA PRIVATE KEY-----",
+        f"-----BEGIN PRIVATE KEY-----\n{_PEM_BODY}",  # truncated, no END line
+        f"---BEGIN RSA PRIVATE KEY———-\n{_PEM_BODY}\n-END RSA PRIVATE KEY-",  # as OCR reads it
+    ],
+)
+def test_private_key_body_is_redacted(text: str) -> None:
+    assert _PEM_BODY not in TextScrubber().scrub(text).text
+
+
+def test_text_after_private_key_block_survives() -> None:
+    text = f"-----BEGIN PRIVATE KEY-----\n{_PEM_BODY}\n-----END PRIVATE KEY-----\nSubmit Order"
+    assert TextScrubber().scrub(text).text.endswith("\nSubmit Order")
