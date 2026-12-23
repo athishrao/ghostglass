@@ -269,7 +269,9 @@ class GeminiLiveProxy:
         self.runtime_policy = runtime_policy
 
     def _should_bypass(self) -> bool:
-        return self.runtime_policy is not None and self.runtime_policy.should_bypass()
+        return self.runtime_policy is not None and self.runtime_policy.should_bypass(
+            allow_next_request=False
+        )
 
     def _scrub_text(
         self, text: str, *, model: str, events: list[AuditEvent], bypass: bool = False

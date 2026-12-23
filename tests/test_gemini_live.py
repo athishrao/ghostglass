@@ -560,3 +560,35 @@ def test_runtime_policy_pause_and_allow_once_on_live() -> None:
 
     assert live.stats.snapshot()["frames_forwarded"] == 3
     assert live.stats.snapshot()["frames_redacted"] == 1
+
+
+def test_next_request_only_does_not_bypass_or_consume_on_live() -> None:
+    from ghostglass.runtime_policy import RuntimePolicy
+
+    policy = RuntimePolicy()
+    policy.pause_next_request()
+    fake = _FakeGeminiServer()
+    secret_text = "key=AKIAIOSFODNN7EXAMPLE"
+    img_b64 = _make_png_b64()
+    app, _ = _wire_app(
+        fake,
+        ocr_backend=_FakeOCRBackend(text="AKIAIOSFODNN7EXAMPLE"),
+        runtime_policy=policy,
+    )
+
+    with TestClient(app) as client:
+        with client.websocket_connect(GEMINI_LIVE_WS_PATH) as ws:
+            ws.send_json({"realtimeInput": {"text": secret_text}})
+            ws.send_json({"realtimeInput": {"video": {"mimeType": "image/png", "data": img_b64}}})
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and len(fake.received) < 2:
+                time.sleep(0.01)
+            assert len(fake.received) == 2
+            assert "AKIAIOSFODNN7EXAMPLE" not in fake.received[0][1]["realtimeInput"]["text"]
+            assert fake.received[1][1]["realtimeInput"]["video"]["data"] != img_b64
+            fake.close_with_replies()
+
+    # Still armed for the next ordinary HTTP request
+    assert policy.snapshot()["pause_next_request"] is True
+    assert policy.should_bypass(consume=True) is True
+    assert policy.snapshot()["pause_next_request"] is False

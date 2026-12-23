@@ -125,14 +125,14 @@ class RuntimePolicy:
             self._pause_next_request = False
             return self._snapshot_locked(now)
 
-    def should_bypass(self, *, consume: bool = True) -> bool:
+    def should_bypass(self, *, consume: bool = True, allow_next_request: bool = True) -> bool:
         """True if protection is currently paused (or next-request override is armed)."""
         with self._lock:
             now = self._clock()
             self._prune_locked(now)
             if self._pause_until is not None:
                 return True
-            if self._pause_next_request:
+            if allow_next_request and self._pause_next_request:
                 if consume:
                     self._pause_next_request = False
                 return True
