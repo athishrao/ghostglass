@@ -45,7 +45,7 @@ Verify redaction visually at **`http://127.0.0.1:8080/dashboard`** (zero-depende
 ## Pointing Agents at GhostGlass
 
 Configure your agent with a custom base URL pointing to `http://127.0.0.1:8080`:
-- OpenAI (`/v1/chat/completions` and `/v1/responses`): `OPENAI_BASE_URL=http://127.0.0.1:8080`
+- OpenAI (`/v1/chat/completions` and `/v1/responses`): `OPENAI_BASE_URL=http://127.0.0.1:8080/v1` (the OpenAI SDKs expect `/v1` in the base URL)
 - Anthropic (`/v1/messages`): `ANTHROPIC_BASE_URL=http://127.0.0.1:8080`
 
 Auth and version headers (`Authorization`, `x-api-key`, `anthropic-version`, `anthropic-beta`, `OpenAI-Organization`, `OpenAI-Project`) are forwarded upstream, and SSE streaming responses pass through untouched.
@@ -80,6 +80,6 @@ End-to-end CLI test on `fixtures/terminal_dark_1x.png` caught **3/3 secrets** (t
 
 ## Demo Recording Checklist
 1. Open terminal showing fake AWS/OpenAI/GitHub keys and a `.env` file.
-2. Point agent `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` to `http://127.0.0.1:8080`.
+2. Point the agent at `OPENAI_BASE_URL=http://127.0.0.1:8080/v1` or `ANTHROPIC_BASE_URL=http://127.0.0.1:8080`.
 3. Capture side-by-side frame (input vs redacted output from `ghostglass test --out ...`).
 4. Show agent still clicking the target button accurately and `ghostglass stats` summary.
