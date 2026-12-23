@@ -125,19 +125,22 @@ class AuditLogger:
             return empty_summary()
 
         records: list[dict[str, Any]] = []
-        if self.backend == "sqlite":
-            with sqlite3.connect(self.path) as conn:
-                conn.row_factory = sqlite3.Row
-                rows = conn.execute(
-                    "SELECT timestamp, media_type, category, count, latency_ms, cache_hit "
-                    "FROM redaction_events"
-                ).fetchall()
-                records = [dict(r) for r in rows]
-        else:
-            for line in self.path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line:
-                    records.append(json.loads(line))
+        with self._lock:
+            if not self.path.exists():
+                return empty_summary()
+            if self.backend == "sqlite":
+                with sqlite3.connect(self.path) as conn:
+                    conn.row_factory = sqlite3.Row
+                    rows = conn.execute(
+                        "SELECT timestamp, media_type, category, count, latency_ms, cache_hit "
+                        "FROM redaction_events"
+                    ).fetchall()
+                    records = [dict(r) for r in rows]
+            else:
+                for line in self.path.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line:
+                        records.append(json.loads(line))
 
         by_category: dict[str, int] = {}
         redactions_today = 0
@@ -175,45 +178,48 @@ class AuditLogger:
 
     def recent_events(self, limit: int = 25) -> list[dict[str, Any]]:
         """Return newest-first metadata-only redaction events."""
-        if not self.enabled or not self.path.exists() or limit <= 0:
+        if not self.enabled or limit <= 0:
             return []
 
-        if self.backend == "sqlite":
-            with sqlite3.connect(self.path) as conn:
-                conn.row_factory = sqlite3.Row
-                rows = conn.execute(
-                    """
-                    SELECT timestamp, endpoint, model, media_type, category,
-                           count, latency_ms, cache_hit, bbox_json
-                    FROM redaction_events
-                    ORDER BY id DESC
-                    LIMIT ?
-                    """,
-                    (limit,),
-                ).fetchall()
-            out: list[dict[str, Any]] = []
-            for r in rows:
-                bbox_val = json.loads(r["bbox_json"]) if r["bbox_json"] else None
-                out.append(
-                    {
-                        "timestamp": r["timestamp"],
-                        "endpoint": r["endpoint"],
-                        "model": r["model"],
-                        "media_type": r["media_type"],
-                        "category": r["category"],
-                        "count": int(r["count"]),
-                        "latency_ms": round(float(r["latency_ms"]), 2),
-                        "cache_hit": bool(r["cache_hit"]),
-                        "bbox": bbox_val,
-                    }
-                )
-            return out
+        with self._lock:
+            if not self.path.exists():
+                return []
+            if self.backend == "sqlite":
+                with sqlite3.connect(self.path) as conn:
+                    conn.row_factory = sqlite3.Row
+                    rows = conn.execute(
+                        """
+                        SELECT timestamp, endpoint, model, media_type, category,
+                               count, latency_ms, cache_hit, bbox_json
+                        FROM redaction_events
+                        ORDER BY id DESC
+                        LIMIT ?
+                        """,
+                        (limit,),
+                    ).fetchall()
+                out: list[dict[str, Any]] = []
+                for r in rows:
+                    bbox_val = json.loads(r["bbox_json"]) if r["bbox_json"] else None
+                    out.append(
+                        {
+                            "timestamp": r["timestamp"],
+                            "endpoint": r["endpoint"],
+                            "model": r["model"],
+                            "media_type": r["media_type"],
+                            "category": r["category"],
+                            "count": int(r["count"]),
+                            "latency_ms": round(float(r["latency_ms"]), 2),
+                            "cache_hit": bool(r["cache_hit"]),
+                            "bbox": bbox_val,
+                        }
+                    )
+                return out
 
-        lines = [
-            ln.strip()
-            for ln in self.path.read_text(encoding="utf-8").splitlines()
-            if ln.strip()
-        ]
+            lines = [
+                ln.strip()
+                for ln in self.path.read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
         records = [json.loads(ln) for ln in lines[-limit:]]
         records.reverse()
         for rec in records:

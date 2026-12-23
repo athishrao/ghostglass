@@ -136,9 +136,13 @@ def create_app(
         if audit_logger is None:
             data: dict[str, Any] = {"summary": empty_summary(), "recent_events": []}
         else:
+            summary, recent = await asyncio.gather(
+                asyncio.to_thread(audit_logger.summarize),
+                asyncio.to_thread(audit_logger.recent_events, 25),
+            )
             data = {
-                "summary": audit_logger.summarize(),
-                "recent_events": audit_logger.recent_events(limit=25),
+                "summary": summary,
+                "recent_events": recent,
             }
         if protection is not None:
             data["protection"] = protection()
