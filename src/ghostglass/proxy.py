@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
@@ -20,6 +20,7 @@ from ghostglass.audit import AuditLogger, empty_summary
 from ghostglass.config import GhostGlassConfig
 from ghostglass.dashboard import DASHBOARD_HTML, PREVIEW_HTML
 from ghostglass.detector import SecretDetector
+from ghostglass.gemini_live import GEMINI_LIVE_WS_PATH, GeminiLiveProxy
 from ghostglass.image_redactor import ImageRedactor, RedactionError
 from ghostglass.ocr.base import OCRBackend
 from ghostglass.ocr.vision_client import VisionOCRClient
@@ -42,6 +43,7 @@ FORWARDED_REQUEST_HEADERS = frozenset(
     {
         "authorization",
         "x-api-key",
+        "x-goog-api-key",
         "anthropic-version",
         "anthropic-beta",
         "openai-organization",
@@ -97,6 +99,7 @@ def create_app(
     image_redactor: ImageRedactor | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     protection: Callable[[], dict[str, Any]] | None = None,
+    gemini_live: GeminiLiveProxy | None = None,
 ) -> FastAPI:
     """Build the GhostGlass FastAPI application.
 
@@ -150,6 +153,8 @@ def create_app(
             }
         if protection is not None:
             data["protection"] = protection()
+        if gemini_live is not None:
+            data["gemini_live"] = gemini_live.stats.snapshot()
         return JSONResponse(data)
 
     @app.post("/api/dashboard/test-image")
@@ -312,6 +317,52 @@ def create_app(
             headers=_filter_response_headers(upstream.headers),
         )
 
+    @app.get("/v1beta/models")
+    @app.get("/v1beta/models/{model_id:path}")
+    async def gemini_models(request: Request) -> Response:
+        client: httpx.AsyncClient = request.app.state.http_client
+        try:
+            upstream = await client.get(
+                f"{cfg.upstreams.gemini}{request.url.path}",
+                params=request.url.query or None,
+                headers=_extract_forward_headers(request.headers),
+            )
+        except httpx.HTTPError as exc:
+            logger.error("Upstream Gemini model listing failed (%s)", type(exc).__name__)
+            return JSONResponse(
+                status_code=502, content={"error": {"message": "Upstream request failed"}}
+            )
+        return Response(
+            content=upstream.content,
+            status_code=upstream.status_code,
+            headers=_filter_response_headers(upstream.headers),
+        )
+
+    @app.api_route(
+        "/v1beta/{rest:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    )
+    async def gemini_rest_refused(request: Request) -> Response:
+        logger.warning("Refused unredacted Gemini REST call on %s", request.url.path)
+        return JSONResponse(
+            status_code=501,
+            content={
+                "error": {
+                    "message": (
+                        "Gemini REST calls other than GET /v1beta/models are refused "
+                        "until GhostGlass supports redacting them."
+                    )
+                }
+            },
+        )
+
+    @app.websocket(GEMINI_LIVE_WS_PATH)
+    async def gemini_live_ws(websocket: WebSocket) -> None:
+        if gemini_live is None:
+            await websocket.close(code=1011, reason="Gemini Live proxy is not enabled")
+            return
+        await gemini_live.handle_websocket(websocket)
+
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request) -> Response:
         return await _forward(request, "/v1/chat/completions")
@@ -404,6 +455,16 @@ def build_wired_app(
             logger.error("Audit write failed (%s)", type(exc).__name__)
         return result.payload
 
+    gemini_live = GeminiLiveProxy(
+        gemini_base_url=cfg.upstreams.gemini,
+        text_scrubber=text_scrubber,
+        image_redactor=image_redactor,
+        audit_logger=audit,
+        text_enabled=cfg.redaction.text_enabled,
+        image_enabled=cfg.redaction.image_enabled,
+        on_error=cfg.redaction.on_error,
+    )
+
     return create_app(
         cfg,
         process_request=_hook,
@@ -411,4 +472,5 @@ def build_wired_app(
         image_redactor=image_redactor,
         transport=transport,
         protection=_protection,
+        gemini_live=gemini_live,
     )

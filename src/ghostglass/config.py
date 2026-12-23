@@ -17,10 +17,11 @@ class ServerConfig(BaseModel):
 class UpstreamsConfig(BaseModel):
     openai: str = "https://api.openai.com"
     anthropic: str = "https://api.anthropic.com"
+    gemini: str = "https://generativelanguage.googleapis.com"
     timeout_seconds: float = Field(default=120.0, gt=0)
     routes: dict[str, str] = Field(default_factory=dict)
 
-    @field_validator("openai", "anthropic")
+    @field_validator("openai", "anthropic", "gemini")
     @classmethod
     def strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
