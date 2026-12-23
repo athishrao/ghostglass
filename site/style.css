@@ -41,7 +41,7 @@ figcaption{color:var(--muted);font-size:13px;padding-top:4px}
 .steps li:hover,.states article:hover{transform:translateY(-5px);border-color:#a8f5e466}
 .steps b{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#a8f5e422;color:var(--mint);margin-bottom:40px}
 .steps p,.states p{color:var(--muted);font-size:14px}
-.states article{text-align:center}.states svg{width:80px;height:80px;margin-bottom:12px;filter:drop-shadow(0 0 18px currentColor)}
+.states article{text-align:center}.states img{height:92px;max-width:100%;object-fit:contain;margin-bottom:12px;filter:drop-shadow(0 0 16px color-mix(in srgb,currentColor 45%,transparent))}.states h3{color:var(--ink)}
 .mint{color:var(--mint)}.white{color:#eef0f4}.red{color:#ff7a7a}.amber{color:#ffc766}
 .chips{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;list-style:none;max-width:800px;margin:28px auto 0}.chips li{border:1px solid var(--line);background:var(--glass);border-radius:99px;padding:7px 16px;font-size:14px}
 .panel{max-width:760px;border:1px solid var(--line);border-radius:28px;background:var(--glass);padding:48px 32px}.panel ul{text-align:left;color:var(--muted);padding-left:20px}.panel li{margin-top:10px}
