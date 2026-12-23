@@ -100,6 +100,14 @@ DASHBOARD_HTML = (
     .kpi-grid .card, .main-grid .card { margin: 0; }
     .kpi-label { color: var(--ink-2); font-size: 0.82rem; }
     .kpi-value { font-size: 1.9rem; font-weight: 650; letter-spacing: -0.02em; }
+    .live-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+    .live-stat-label { color: var(--ink-2); font-size: 0.78rem; }
+    .live-stat-value { font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .live-stat-value.warn { color: var(--warn); }
+    .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      margin-right: 6px; background: var(--line-2); vertical-align: middle; }
+    .live-dot[data-state="active"] { background: var(--good); }
+    .live-dot[data-state="seen"] { background: var(--data); }
     .main-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
 
     .days { display: flex; align-items: flex-end; gap: 2px; height: 150px;
@@ -128,6 +136,7 @@ DASHBOARD_HTML = (
 
     @media (max-width: 860px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .live-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .main-grid { grid-template-columns: minmax(0, 1fr); }
     }
   </style>
@@ -160,6 +169,30 @@ DASHBOARD_HTML = (
         <div class="kpi-value" id="kpiLatency">—</div><div class="muted">Per new screenshot</div></div>
       <div class="card"><div class="kpi-label">Cache hit rate</div>
         <div class="kpi-value" id="kpiCache">—</div><div class="muted">Resent screenshots</div></div>
+    </section>
+
+    <section class="card" id="liveCard">
+      <div class="card-header">
+        <h2><span class="live-dot" id="liveDot" data-state="idle" aria-hidden="true"></span>Gemini Live</h2>
+        <span class="card-meta" id="liveMeta">No traffic yet</span>
+      </div>
+      <div class="live-grid">
+        <div><div class="live-stat-label">Last seen (UTC)</div>
+          <div class="live-stat-value mono" id="liveLastSeen">Never</div>
+          <div class="muted" id="liveSessions">0 sessions</div></div>
+        <div><div class="live-stat-label">Frames forwarded</div>
+          <div class="live-stat-value" id="liveFrames">0</div>
+          <div class="muted" id="liveFramesMeta">0 redacted</div></div>
+        <div><div class="live-stat-label">Frames dropped</div>
+          <div class="live-stat-value" id="liveDropped">0</div>
+          <div class="muted">Failed OCR</div></div>
+        <div><div class="live-stat-label">Audio passed</div>
+          <div class="live-stat-value" id="liveAudio">0</div>
+          <div class="muted">Voice not redacted</div></div>
+        <div><div class="live-stat-label">Blocked messages</div>
+          <div class="live-stat-value" id="liveRejected">0</div>
+          <div class="muted">Unknown schema</div></div>
+      </div>
     </section>
 
     <section class="main-grid">
@@ -266,6 +299,46 @@ DASHBOARD_HTML = (
       document.getElementById("statusDetail").textContent = notes.join(" ");
     }
 
+    function renderGeminiLive(live) {
+      const card = document.getElementById("liveCard");
+      if (!live) {
+        card.classList.add("hidden");
+        return;
+      }
+      card.classList.remove("hidden");
+      const active = live.active_sessions ?? 0;
+      const total = live.total_sessions ?? 0;
+      const dot = document.getElementById("liveDot");
+      const meta = document.getElementById("liveMeta");
+      if (active > 0) {
+        dot.dataset.state = "active";
+        meta.textContent = `Active · ${active} session${active === 1 ? "" : "s"}`;
+      } else if (live.last_seen_at) {
+        dot.dataset.state = "seen";
+        meta.textContent = "Idle";
+      } else {
+        dot.dataset.state = "idle";
+        meta.textContent = "No traffic yet";
+      }
+      document.getElementById("liveLastSeen").textContent =
+        live.last_seen_at ? fmtTime(live.last_seen_at) : "Never";
+      document.getElementById("liveSessions").textContent =
+        `${total} session${total === 1 ? "" : "s"} total`;
+      document.getElementById("liveFrames").textContent = live.frames_forwarded ?? 0;
+      const superseded = live.frames_superseded ?? 0;
+      document.getElementById("liveFramesMeta").textContent =
+        `${live.frames_redacted ?? 0} redacted` + (superseded ? ` · ${superseded} skipped` : "");
+      const dropped = live.frames_dropped ?? 0;
+      const droppedEl = document.getElementById("liveDropped");
+      droppedEl.textContent = dropped;
+      droppedEl.classList.toggle("warn", dropped > 0);
+      document.getElementById("liveAudio").textContent = live.audio_chunks_passed ?? 0;
+      const rejected = live.rejected_messages ?? 0;
+      const rejectedEl = document.getElementById("liveRejected");
+      rejectedEl.textContent = rejected;
+      rejectedEl.classList.toggle("warn", rejected > 0);
+    }
+
     function renderEvents(events) {
       const body = document.getElementById("eventsBody");
       if (!events || !events.length) {
@@ -307,6 +380,7 @@ DASHBOARD_HTML = (
         document.getElementById("kpiCache").textContent =
           `${((s.cache_hit_rate ?? 0) * 100).toFixed(0)}%`;
         renderStatus(data.protection);
+        renderGeminiLive(data.gemini_live);
         renderDays(s.by_day);
         renderBars(s.by_category);
         renderEvents(data.recent_events || []);

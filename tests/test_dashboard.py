@@ -82,6 +82,8 @@ async def test_dashboard_html_and_stats_and_test_image(tmp_path: Path) -> None:
             assert html_resp.status_code == 200
             assert "text/html" in html_resp.headers["content-type"]
             assert "GhostGlass" in html_resp.text
+            assert "Gemini Live" in html_resp.text
+            assert 'id="liveLastSeen"' in html_resp.text
             assert 'href="/dashboard/preview"' in html_resp.text
             assert "dropzone" not in html_resp.text
             assert "https://" not in html_resp.text  # Strictly zero external deps/CDNs
@@ -100,6 +102,9 @@ async def test_dashboard_html_and_stats_and_test_image(tmp_path: Path) -> None:
             assert len(data["recent_events"]) == 1
             assert data["recent_events"][0]["category"] == "EMAIL"
             assert data["recent_events"][0]["bbox"] == [10, 20, 120, 44]
+            assert data["gemini_live"]["last_seen_at"] is None
+            assert data["gemini_live"]["frames_forwarded"] == 0
+            assert data["gemini_live"]["audio_chunks_passed"] == 0
 
             raw_b64 = _png_b64()
             lab_resp = await client.post(

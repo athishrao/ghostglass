@@ -284,7 +284,11 @@ def test_proxy_redacts_text_and_images_and_passes_audio_and_replies(tmp_path) ->
                             {
                                 "id": "call-1",
                                 "name": "read_screen",
-                                "response": {"label": f"key is {PLANTED_KEY}"},
+                                "response": {
+                                    "label": f"key is {PLANTED_KEY}",
+                                    "password": "demo-pass-4821",
+                                    "nested": {"api_key": "demo-api-9988"},
+                                },
                             }
                         ]
                     }
@@ -322,8 +326,12 @@ def test_proxy_redacts_text_and_images_and_passes_audio_and_replies(tmp_path) ->
     assert cc_parts[1]["inlineData"]["data"] != inline_b64
 
     tr_msg = next(m for m in all_msgs if "toolResponse" in m)
-    tr_label = tr_msg["toolResponse"]["functionResponses"][0]["response"]["label"]
-    assert "[REDACTED_OPENAI_KEY_" in tr_label
+    tr_resp = tr_msg["toolResponse"]["functionResponses"][0]["response"]
+    assert "[REDACTED_OPENAI_KEY_" in tr_resp["label"]
+    assert tr_resp["password"].startswith("[REDACTED_GENERIC_SECRET_")
+    assert tr_resp["nested"]["api_key"].startswith("[REDACTED_GENERIC_SECRET_")
+    assert "demo-pass-4821" not in json.dumps(tr_resp)
+    assert "demo-api-9988" not in json.dumps(tr_resp)
 
     assert stats["last_seen_at"] is not None
     assert stats["frames_forwarded"] == 1

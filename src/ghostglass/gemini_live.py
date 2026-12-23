@@ -17,6 +17,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from websockets.exceptions import ConnectionClosed
 
 from ghostglass.audit import AuditLogger
+from ghostglass.detector import is_secret_value, is_sensitive_key
 from ghostglass.image_redactor import ImageRedactor, RedactedBox, RedactionError
 from ghostglass.payload_walker import AuditEvent
 from ghostglass.text_scrubber import TextScrubber
@@ -280,16 +281,36 @@ class GeminiLiveProxy:
             self.stats.record_text_scrubbed()
         return res.text
 
+    def _redact_named_value(
+        self, value: str, *, model: str, events: list[AuditEvent]
+    ) -> str:
+        assert self.text_scrubber is not None
+        placeholder, seen = self.text_scrubber.redact_value(value, "GENERIC_SECRET")
+        events.append(
+            AuditEvent(GEMINI_LIVE_WS_PATH, model, "text", "GENERIC_SECRET", 1, 0.0, seen)
+        )
+        self.stats.record_text_scrubbed()
+        return placeholder
+
     def _scrub_json_strings(self, value: Any, *, model: str, events: list[AuditEvent]) -> Any:
         if isinstance(value, str):
             return self._scrub_text(value, model=model, events=events)
         if isinstance(value, list):
             return [self._scrub_json_strings(item, model=model, events=events) for item in value]
         if isinstance(value, dict):
-            return {
-                k: self._scrub_json_strings(v, model=model, events=events)
-                for k, v in value.items()
-            }
+            out: dict[str, Any] = {}
+            for k, v in value.items():
+                if (
+                    isinstance(v, str)
+                    and self.text_enabled
+                    and self.text_scrubber is not None
+                    and is_sensitive_key(k)
+                    and is_secret_value(k, v)
+                ):
+                    out[k] = self._redact_named_value(v, model=model, events=events)
+                else:
+                    out[k] = self._scrub_json_strings(v, model=model, events=events)
+            return out
         return value
 
     def _record_image_boxes(
