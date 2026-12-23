@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -15,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from ghostglass import __version__
-from ghostglass.audit import AuditLogger
+from ghostglass.audit import AuditLogger, empty_summary
 from ghostglass.config import GhostGlassConfig
 from ghostglass.dashboard import DASHBOARD_HTML
 from ghostglass.detector import SecretDetector
@@ -95,6 +96,7 @@ def create_app(
     audit_logger: AuditLogger | None = None,
     image_redactor: ImageRedactor | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    protection: Callable[[], dict[str, Any]] | None = None,
 ) -> FastAPI:
     """Build the GhostGlass FastAPI application.
 
@@ -132,24 +134,15 @@ def create_app(
     @app.get("/api/dashboard/stats")
     async def dashboard_stats() -> JSONResponse:
         if audit_logger is None:
-            return JSONResponse(
-                {
-                    "summary": {
-                        "total_events": 0,
-                        "redactions_today": 0,
-                        "by_category": {},
-                        "avg_latency_ms": 0.0,
-                        "cache_hit_rate": 0.0,
-                    },
-                    "recent_events": [],
-                }
-            )
-        return JSONResponse(
-            {
+            data: dict[str, Any] = {"summary": empty_summary(), "recent_events": []}
+        else:
+            data = {
                 "summary": audit_logger.summarize(),
                 "recent_events": audit_logger.recent_events(limit=25),
             }
-        )
+        if protection is not None:
+            data["protection"] = protection()
+        return JSONResponse(data)
 
     @app.post("/api/dashboard/test-image")
     async def dashboard_test_image(request: Request) -> JSONResponse:
@@ -376,6 +369,23 @@ def build_wired_app(
         enabled=cfg.audit.enabled,
     )
 
+    def _protection() -> dict[str, Any]:
+        """What the proxy is really doing with screenshots and text, for the dashboard."""
+        if not cfg.redaction.image_enabled:
+            images = "off"
+        elif backend is None:
+            images = "blocked" if cfg.redaction.on_error == "block" else "off"
+        elif ocr_backend is None and not Path(cfg.ocr.worker_path).exists():
+            images = "unavailable"
+        else:
+            images = "on"
+        return {
+            "images": images,
+            "text": cfg.redaction.text_enabled,
+            "on_error": cfg.redaction.on_error,
+            "remote_images": cfg.redaction.remote_image_policy,
+        }
+
     async def _hook(path: str, payload: dict[str, Any]) -> dict[str, Any]:
         # OCR takes ~100ms a frame; keep it off the event loop.
         result = await asyncio.to_thread(walker.process, path, payload)
@@ -392,4 +402,5 @@ def build_wired_app(
         audit_logger=audit,
         image_redactor=image_redactor,
         transport=transport,
+        protection=_protection,
     )

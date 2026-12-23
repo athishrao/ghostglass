@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 import io
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
+import pytest
 from PIL import Image
 
 from ghostglass.audit import AuditLogger
@@ -100,3 +102,46 @@ async def test_dashboard_html_and_stats_and_test_image(tmp_path: Path) -> None:
             assert (lab["width"], lab["height"]) == (320, 200)
             assert lab["redacted_base64"] != raw_b64
             assert lab["boxes"][0]["category"] == "EMAIL"
+
+
+async def _stats(cfg: dict, **kwargs: object) -> dict:
+    app = build_wired_app(GhostGlassConfig.model_validate(cfg), **kwargs)  # type: ignore[arg-type]
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://t"
+        ) as client:
+            return (await client.get("/api/dashboard/stats")).json()
+
+
+@pytest.mark.parametrize(
+    ("cfg", "images"),
+    [
+        ({"ocr": {"worker_path": "/nonexistent/worker"}}, "unavailable"),
+        ({"ocr": {"backend": "none"}}, "blocked"),
+        ({"ocr": {"backend": "none"}, "redaction": {"on_error": "passthrough"}}, "off"),
+        ({"redaction": {"image_enabled": False}}, "off"),
+    ],
+)
+async def test_stats_report_whether_screenshots_are_protected(cfg: dict, images: str) -> None:
+    data = await _stats({**cfg, "audit": {"enabled": False}})
+    assert data["protection"]["images"] == images
+
+
+async def test_stats_report_protection_on_with_a_working_backend() -> None:
+    data = await _stats({"audit": {"enabled": False}}, ocr_backend=_StubOCR())
+    assert data["protection"] == {
+        "images": "on",
+        "text": True,
+        "on_error": "block",
+        "remote_images": "block",
+    }
+
+
+def test_summary_has_fourteen_days_of_counts(tmp_path: Path) -> None:
+    audit = AuditLogger(tmp_path / "a.db")
+    audit.record_events([AuditEvent("/v1/messages", "m", "text", "EMAIL", 3, 0.0)])
+    by_day = audit.summarize()["by_day"]
+    today = datetime.now(UTC).date()
+    assert list(by_day) == [(today - timedelta(days=n)).isoformat() for n in range(13, -1, -1)]
+    assert by_day[today.isoformat()] == 3
+    assert sum(by_day.values()) == 3

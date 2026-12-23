@@ -5,11 +5,28 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
 from ghostglass.payload_walker import AuditEvent
+
+
+def _day_window(end: str, days: int = 14) -> dict[str, int]:
+    """Zero-filled ISO dates, oldest first, ending on `end`."""
+    last = date.fromisoformat(end)
+    return {(last - timedelta(days=n)).isoformat(): 0 for n in range(days - 1, -1, -1)}
+
+
+def empty_summary() -> dict[str, Any]:
+    return {
+        "total_events": 0,
+        "redactions_today": 0,
+        "by_category": {},
+        "by_day": _day_window(datetime.now(UTC).date().isoformat()),
+        "avg_latency_ms": 0.0,
+        "cache_hit_rate": 0.0,
+    }
 
 
 class AuditLogger:
@@ -105,13 +122,7 @@ class AuditLogger:
         """Compute aggregate statistics from recorded metadata."""
         today = day_prefix or datetime.now(UTC).strftime("%Y-%m-%d")
         if not self.enabled or not self.path.exists():
-            return {
-                "total_events": 0,
-                "redactions_today": 0,
-                "by_category": {},
-                "avg_latency_ms": 0.0,
-                "cache_hit_rate": 0.0,
-            }
+            return empty_summary()
 
         records: list[dict[str, Any]] = []
         if self.backend == "sqlite":
@@ -130,6 +141,7 @@ class AuditLogger:
 
         by_category: dict[str, int] = {}
         redactions_today = 0
+        by_day = _day_window(today)
         # One entry per image: its boxes share a timestamp and latency.
         images: dict[tuple[str, float], bool] = {}
 
@@ -146,6 +158,8 @@ class AuditLogger:
             by_category[cat] = by_category.get(cat, 0) + cnt
             if timestamp.startswith(today):
                 redactions_today += cnt
+            if timestamp[:10] in by_day:
+                by_day[timestamp[:10]] += cnt
 
         latencies = [latency for (_, latency), cached in images.items() if not cached]
         hits = sum(images.values())
@@ -154,6 +168,7 @@ class AuditLogger:
             "total_events": len(records),
             "redactions_today": redactions_today,
             "by_category": dict(sorted(by_category.items())),
+            "by_day": by_day,
             "avg_latency_ms": round(sum(latencies) / len(latencies), 2) if latencies else 0.0,
             "cache_hit_rate": round(hits / len(images), 4) if images else 0.0,
         }

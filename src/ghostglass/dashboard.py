@@ -1,3 +1,4 @@
+# ruff: noqa: E501  (embedded HTML, CSS and JS)
 """Self-contained zero-dependency local web dashboard for GhostGlass."""
 
 from __future__ import annotations
@@ -10,554 +11,199 @@ DASHBOARD_HTML = """<!doctype html>
   <title>GhostGlass — Local Redaction Dashboard</title>
   <style>
     :root {
-      --bg: #07090e;
-      --surface: rgba(16, 20, 30, 0.86);
-      --surface-hover: rgba(24, 30, 44, 0.92);
-      --border: rgba(148, 163, 184, 0.14);
-      --border-strong: rgba(148, 163, 184, 0.28);
-      --text: #eef2ff;
-      --muted: #94a3b8;
-      --subtle: #64748b;
-      --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.14);
-      --emerald: #34d399;
-      --emerald-soft: rgba(52, 211, 153, 0.14);
-      --rose: #fb7185;
-      --rose-soft: rgba(251, 113, 133, 0.14);
-      --amber: #fbbf24;
-      --radius: 14px;
-      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-      --mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+      color-scheme: light dark;
+      --bg: #f4f4f2; --surface: #fcfcfb; --sunken: #efefec;
+      --ink: #0b0b0b; --ink-2: #52514e; --ink-3: #77766f;
+      --line: #e2e1dc; --line-2: #c9c8c2;
+      --data: #2a78d6;
+      --good: #0a7d0a; --warn: #8a5a00; --bad: #c22f2f;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
     }
-
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111110; --surface: #1a1a19; --sunken: #141413;
+        --ink: #ffffff; --ink-2: #c3c2b7; --ink-3: #94938a;
+        --line: #2c2c2a; --line-2: #44433f;
+        --data: #3987e5;
+        --good: #3fbf3f; --warn: #fab219; --bad: #f26d6d;
+      }
+    }
     * { box-sizing: border-box; }
-
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: var(--font);
-      color: var(--text);
-      background:
-        radial-gradient(900px 500px at 12% -10%, rgba(56, 189, 248, 0.12), transparent 60%),
-        radial-gradient(700px 420px at 90% 0%, rgba(52, 211, 153, 0.09), transparent 55%),
-        var(--bg);
-      line-height: 1.45;
-      -webkit-font-smoothing: antialiased;
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--font); }
+    .container { max-width: 1120px; margin: 0 auto; padding: 24px 20px 48px; }
+    h1, h2 { margin: 0; text-wrap: balance; }
+    h1 { font-size: 1.15rem; letter-spacing: -0.01em; }
+    h2 { font-size: 0.95rem; }
+    .topbar, .card-header, .controls {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
     }
-
-    .container {
-      max-width: 1180px;
-      margin: 0 auto;
-      padding: 28px 24px 56px;
+    .topbar { margin-bottom: 16px; }
+    /* The wordmark carries the product's own mark: a redaction bar. */
+    .brand-bar { display: inline-block; width: 26px; height: 0.8em; margin-right: 8px;
+      background: var(--ink); border-radius: 2px; }
+    .muted, .card-meta { color: var(--ink-3); font-size: 0.8rem; }
+    .btn, .toggle {
+      font: inherit; font-size: 0.8rem; color: var(--ink); background: var(--surface);
+      border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 12px; cursor: pointer;
     }
+    .btn:hover { background: var(--sunken); }
+    .toggle { display: inline-flex; align-items: center; gap: 6px; }
+    :focus-visible { outline: 2px solid var(--data); outline-offset: 2px; }
 
-    /* Header */
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      flex-wrap: wrap;
-      margin-bottom: 26px;
-    }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+      padding: 16px 18px; margin-bottom: 14px; min-width: 0; }
+    .card-header { margin-bottom: 12px; }
 
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
+    .status { display: flex; gap: 14px; align-items: flex-start; border-left: 4px solid var(--line-2); }
+    .status[data-level="good"] { border-left-color: var(--good); }
+    .status[data-level="warn"] { border-left-color: var(--warn); }
+    .status[data-level="bad"] { border-left-color: var(--bad); }
+    .status-icon { font-size: 1.3rem; line-height: 1.2; }
+    [data-level="good"] .status-icon { color: var(--good); }
+    [data-level="warn"] .status-icon { color: var(--warn); }
+    [data-level="bad"] .status-icon { color: var(--bad); }
+    .status strong { display: block; }
+    .status p { margin: 0; color: var(--ink-2); font-size: 0.85rem; }
 
-    .brand-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
-      display: grid;
-      place-items: center;
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(52, 211, 153, 0.18));
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    .kpi-grid, .main-grid { margin-bottom: 14px; }
+    .kpi-grid .card, .main-grid .card { margin: 0; }
+    .kpi-label { color: var(--ink-2); font-size: 0.82rem; }
+    .kpi-value { font-size: 1.9rem; font-weight: 650; letter-spacing: -0.02em; }
+    .main-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
 
-    .brand h1 {
-      margin: 0;
-      font-size: 1.25rem;
-      font-weight: 650;
-      letter-spacing: -0.02em;
-    }
+    .days { display: flex; align-items: flex-end; gap: 2px; height: 150px;
+      border-bottom: 1px solid var(--line-2); }
+    .day { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end;
+      align-items: center; min-width: 0; }
+    .day i { display: block; width: 100%; max-width: 28px; background: var(--data);
+      border-radius: 4px 4px 0 0; }
+    .day:hover, .day:focus-visible { background: var(--sunken); }
+    .day b { font-size: 0.72rem; font-weight: 500; color: var(--ink-2); }
+    .axis { display: flex; justify-content: space-between; margin-top: 4px; }
 
-    .brand p {
-      margin: 1px 0 0;
-      font-size: 0.82rem;
-      color: var(--muted);
-    }
+    .bar-row { display: grid; grid-template-columns: 150px 1fr 40px; gap: 10px; align-items: center;
+      margin-bottom: 8px; font-size: 0.82rem; }
+    .bar-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar-fill { height: 10px; background: var(--data); border-radius: 0 4px 4px 0; }
+    .bar-count { text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .empty { padding: 22px 12px; text-align: center; color: var(--ink-3); }
 
-    .controls {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
+    .dropzone { border: 1.5px dashed var(--line-2); border-radius: 10px; padding: 20px;
+      text-align: center; cursor: pointer; background: var(--sunken); }
+    .dropzone.dragover { border-color: var(--data); }
+    .dropzone strong { display: block; }
+    .lab-status { margin-top: 10px; min-height: 20px; color: var(--ink-2); font-size: 0.82rem; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tag { font: 0.72rem var(--mono); padding: 2px 8px; border-radius: 4px;
+      background: var(--ink); color: var(--surface); }
+    .tag-safe { background: none; color: var(--good); border: 1px solid var(--good); }
 
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      font-size: 0.78rem;
-      font-weight: 550;
-      border: 1px solid rgba(52, 211, 153, 0.32);
-      background: var(--emerald-soft);
-      color: var(--emerald);
-    }
+    .hidden { display: none !important; }
+    .compare { position: relative; margin-top: 12px; border: 1px solid var(--line);
+      border-radius: 8px; overflow: hidden; }
+    .compare img { display: block; width: 100%; height: auto; }
+    .compare #redImg { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--wipe, 0%)); }
+    .compare-divider { position: absolute; top: 0; bottom: 0; left: var(--wipe, 0%); width: 2px;
+      margin-left: -1px; background: var(--data); }
+    .compare-controls { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+    .compare-controls input { flex: 1; accent-color: var(--data); }
 
-    .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--emerald);
-      box-shadow: 0 0 10px var(--emerald);
-    }
-
-    .btn {
-      appearance: none;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text);
-      padding: 7px 13px;
-      border-radius: 10px;
-      font-size: 0.82rem;
-      font-weight: 550;
-      cursor: pointer;
-      transition: background 140ms ease, border-color 140ms ease;
-    }
-
-    .btn:hover {
-      background: var(--surface-hover);
-      border-color: var(--border-strong);
-    }
-
-    .toggle {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      font-size: 0.8rem;
-      color: var(--muted);
-      cursor: pointer;
-      user-select: none;
-      padding: 6px 10px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-    }
-
-    .toggle input {
-      accent-color: var(--accent);
-      cursor: pointer;
-    }
-
-    /* KPI grid */
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
-      margin-bottom: 18px;
-    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line);
+      white-space: nowrap; }
+    th { color: var(--ink-3); font-weight: 500; }
+    td { font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--mono); font-size: 0.74rem; }
 
     @media (max-width: 860px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    @media (max-width: 500px) {
-      .kpi-grid { grid-template-columns: 1fr; }
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 18px 20px;
-      backdrop-filter: blur(12px);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
-    }
-
-    .kpi-label {
-      font-size: 0.78rem;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      margin-bottom: 8px;
-    }
-
-    .kpi-value {
-      font-size: 1.9rem;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.1;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .kpi-sub {
-      margin-top: 6px;
-      font-size: 0.78rem;
-      color: var(--subtle);
-    }
-
-    .val-rose { color: var(--rose); }
-    .val-accent { color: var(--accent); }
-    .val-emerald { color: var(--emerald); }
-
-    /* Main 2-column layout */
-    .main-grid {
-      display: grid;
-      grid-template-columns: 1fr 1.25fr;
-      gap: 14px;
-      margin-bottom: 18px;
-    }
-
-    @media (max-width: 960px) {
-      .main-grid { grid-template-columns: 1fr; }
-    }
-
-    .card-header {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 14px;
-    }
-
-    .card-title {
-      margin: 0;
-      font-size: 0.96rem;
-      font-weight: 620;
-    }
-
-    .card-meta {
-      font-size: 0.78rem;
-      color: var(--subtle);
-    }
-
-    /* Category bars */
-    .bars {
-      display: flex;
-      flex-direction: column;
-      gap: 11px;
-    }
-
-    .bar-row {
-      display: grid;
-      grid-template-columns: 138px 1fr 56px;
-      align-items: center;
-      gap: 10px;
-      font-size: 0.82rem;
-    }
-
-    .bar-label {
-      font-family: var(--mono);
-      font-size: 0.76rem;
-      color: var(--text);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .bar-track {
-      height: 8px;
-      border-radius: 999px;
-      background: rgba(148, 163, 184, 0.12);
-      overflow: hidden;
-    }
-
-    .bar-fill {
-      height: 100%;
-      border-radius: 999px;
-      background: linear-gradient(90deg, var(--accent), var(--emerald));
-      transition: width 280ms ease;
-    }
-
-    .bar-count {
-      text-align: right;
-      font-family: var(--mono);
-      font-size: 0.76rem;
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-    }
-
-    .empty {
-      padding: 26px 12px;
-      text-align: center;
-      color: var(--subtle);
-      font-size: 0.84rem;
-      border: 1px dashed var(--border);
-      border-radius: 10px;
-    }
-
-    /* Interactive Image Lab */
-    .dropzone {
-      border: 1.5px dashed rgba(56, 189, 248, 0.35);
-      background: rgba(56, 189, 248, 0.04);
-      border-radius: 12px;
-      padding: 18px;
-      text-align: center;
-      cursor: pointer;
-      transition: border-color 140ms ease, background 140ms ease;
-    }
-
-    .dropzone.dragover {
-      border-color: var(--accent);
-      background: rgba(56, 189, 248, 0.12);
-    }
-
-    .dropzone strong {
-      display: block;
-      font-size: 0.88rem;
-      margin-bottom: 4px;
-    }
-
-    .dropzone span {
-      font-size: 0.78rem;
-      color: var(--muted);
-    }
-
-    .lab-status {
-      margin-top: 12px;
-      font-size: 0.8rem;
-      color: var(--muted);
-      min-height: 20px;
-    }
-
-    .preview-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-top: 12px;
-    }
-
-    .preview-grid.hidden { display: none; }
-
-    .preview-box {
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      overflow: hidden;
-      background: #04060a;
-    }
-
-    .preview-box header {
-      padding: 6px 10px;
-      font-size: 0.74rem;
-      color: var(--muted);
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      justify-content: space-between;
-    }
-
-    .preview-box img {
-      display: block;
-      width: 100%;
-      max-height: 260px;
-      object-fit: contain;
-      background: #04060a;
-    }
-
-    .tag-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 10px;
-    }
-
-    .tag {
-      font-family: var(--mono);
-      font-size: 0.72rem;
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: var(--rose-soft);
-      border: 1px solid rgba(251, 113, 133, 0.3);
-      color: var(--rose);
-    }
-
-    .tag-safe {
-      background: var(--emerald-soft);
-      border-color: rgba(52, 211, 153, 0.3);
-      color: var(--emerald);
-    }
-
-    /* Events Table */
-    .table-wrap {
-      overflow-x: auto;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.8rem;
-    }
-
-    th, td {
-      text-align: left;
-      padding: 10px 10px;
-      border-bottom: 1px solid var(--border);
-      white-space: nowrap;
-    }
-
-    th {
-      font-size: 0.72rem;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--subtle);
-      font-weight: 600;
-    }
-
-    td {
-      color: var(--text);
-      font-variant-numeric: tabular-nums;
-    }
-
-    tbody tr:hover {
-      background: rgba(148, 163, 184, 0.04);
-    }
-
-    .mono { font-family: var(--mono); font-size: 0.75rem; }
-    .badge {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 6px;
-      font-size: 0.71rem;
-      font-family: var(--mono);
-      background: var(--accent-soft);
-      color: var(--accent);
-    }
-    .badge-img {
-      background: var(--rose-soft);
-      color: var(--rose);
-    }
-    .badge-hit {
-      background: var(--emerald-soft);
-      color: var(--emerald);
-    }
-
-    .footer-note {
-      margin-top: 14px;
-      font-size: 0.76rem;
-      color: var(--subtle);
-      text-align: right;
+      .main-grid { grid-template-columns: minmax(0, 1fr); }
     }
   </style>
 </head>
 <body>
   <div class="container">
     <header class="topbar">
-      <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <path d="M12 3l7 3v5c0 5-3.4 9.2-7 10-3.6-.8-7-5-7-10V6l7-3z"
-                  stroke="#38bdf8" stroke-width="1.8" stroke-linejoin="round"/>
-            <path d="M8.5 11.5h7v2.5h-7z" fill="#34d399"/>
-          </svg>
-        </div>
-        <div>
-          <h1>GhostGlass</h1>
-          <p>Local vision-redaction proxy observability</p>
-        </div>
+      <div>
+        <h1><span class="brand-bar" aria-hidden="true"></span>GhostGlass</h1>
+        <span class="muted">Runs on this machine. Nothing here is sent anywhere.</span>
       </div>
       <div class="controls">
-        <span class="pill"><span class="dot"></span>Zero-Cloud Local</span>
-        <label class="toggle">
-          <input type="checkbox" id="autoRefresh" checked />
-          Auto-refresh (5s)
-        </label>
-        <button class="btn" id="refreshBtn" type="button">Refresh</button>
+        <label class="toggle"><input type="checkbox" id="autoRefresh" checked /> Refresh every 5s</label>
+        <button class="btn" id="refreshBtn" type="button">Refresh now</button>
       </div>
     </header>
 
+    <section class="card status" id="status" role="status">
+      <span class="status-icon" id="statusIcon" aria-hidden="true">…</span>
+      <div><strong id="statusTitle">Checking protection…</strong><p id="statusDetail"></p></div>
+    </section>
+
     <section class="kpi-grid">
-      <div class="card">
-        <div class="kpi-label">Redacted Today</div>
-        <div class="kpi-value val-rose" id="kpiToday">—</div>
-        <div class="kpi-sub">Secrets &amp; PII blocked (UTC day)</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">Total Audit Events</div>
-        <div class="kpi-value" id="kpiEvents">—</div>
-        <div class="kpi-sub">Metadata-only records stored</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">Avg OCR Latency</div>
-        <div class="kpi-value val-accent" id="kpiLatency">—</div>
-        <div class="kpi-sub">Target &lt; 150 ms warm Vision</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">Cache Hit Rate</div>
-        <div class="kpi-value val-emerald" id="kpiCache">—</div>
-        <div class="kpi-sub">SHA-256 repeated frame reuse</div>
-      </div>
+      <div class="card"><div class="kpi-label">Redacted today</div>
+        <div class="kpi-value" id="kpiToday">—</div><div class="muted">New secrets, UTC day</div></div>
+      <div class="card"><div class="kpi-label">Audit events</div>
+        <div class="kpi-value" id="kpiEvents">—</div><div class="muted">Metadata only</div></div>
+      <div class="card"><div class="kpi-label">Average OCR time</div>
+        <div class="kpi-value" id="kpiLatency">—</div><div class="muted">Per new screenshot</div></div>
+      <div class="card"><div class="kpi-label">Cache hit rate</div>
+        <div class="kpi-value" id="kpiCache">—</div><div class="muted">Resent screenshots</div></div>
     </section>
 
     <section class="main-grid">
       <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Categories Blocked</h2>
-          <span class="card-meta" id="catMeta">0 categories</span>
-        </div>
-        <div id="categoryBars" class="bars">
-          <div class="empty">No redactions recorded yet. Send a request or run a local test.</div>
-        </div>
+        <div class="card-header"><h2>Redactions per day</h2>
+          <span class="card-meta">Last 14 days (UTC)</span></div>
+        <div class="days" id="dayBars"></div>
+        <div class="axis muted"><span id="dayFirst"></span><span id="dayLast"></span></div>
       </div>
-
       <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Local Redaction Lab</h2>
-          <span class="card-meta">Runs locally · Never leaves machine</span>
+        <div class="card-header"><h2>What was caught</h2>
+          <span class="card-meta" id="catMeta"></span></div>
+        <div id="categoryBars"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header"><h2>Try a screenshot</h2>
+        <span class="card-meta">Check what the model would see before you trust it</span></div>
+      <div class="dropzone" id="dropzone" role="button" tabindex="0">
+        <strong>Drop a screenshot here, or click to choose one</strong>
+        <span class="muted">PNG, JPEG or WEBP</span>
+        <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" hidden />
+      </div>
+      <div class="lab-status" id="labStatus" aria-live="polite"></div>
+      <div class="tag-row" id="labTags"></div>
+      <div id="previewGrid" class="hidden">
+        <div class="compare" id="compare">
+          <img id="origImg" alt="Original screenshot" />
+          <img id="redImg" alt="Redacted screenshot" />
+          <div class="compare-divider"></div>
         </div>
-        <div class="dropzone" id="dropzone" role="button" tabindex="0">
-          <strong>Drop a screenshot here or click to choose</strong>
-          <span>PNG / JPEG / WEBP · Compares original vs redacted with exact W×H</span>
-          <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp" hidden />
-        </div>
-        <div class="lab-status" id="labStatus"></div>
-        <div class="tag-row" id="labTags"></div>
-        <div class="preview-grid hidden" id="previewGrid">
-          <div class="preview-box">
-            <header><span>Original</span><span id="origDims"></span></header>
-            <img id="origImg" alt="Original preview" />
-          </div>
-          <div class="preview-box">
-            <header><span>Redacted</span><span id="redDims"></span></header>
-            <img id="redImg" alt="Redacted preview" />
-          </div>
+        <div class="compare-controls muted">
+          <span>Redacted</span>
+          <input type="range" id="wipe" min="0" max="100" value="0"
+                 aria-label="Reveal the original from the left" />
+          <span>Original</span>
+          <a class="btn" id="downloadLink" download="redacted">Download redacted</a>
         </div>
       </div>
     </section>
 
     <section class="card">
-      <div class="card-header">
-        <h2 class="card-title">Recent Redaction Events</h2>
-        <span class="card-meta" id="lastUpdated">Waiting for data…</span>
-      </div>
+      <div class="card-header"><h2>Recent events</h2>
+        <span class="card-meta" id="lastUpdated">Waiting for data…</span></div>
       <div class="table-wrap">
         <table>
-          <thead>
-            <tr>
-              <th>Time (UTC)</th>
-              <th>Category</th>
-              <th>Type</th>
-              <th>Endpoint</th>
-              <th>Model</th>
-              <th>Count</th>
-              <th>Latency</th>
-              <th>Cache</th>
-              <th>BBox</th>
-            </tr>
-          </thead>
-          <tbody id="eventsBody">
-            <tr><td colspan="9" class="empty">No events yet.</td></tr>
-          </tbody>
+          <thead><tr><th>Time (UTC)</th><th>Category</th><th>Type</th><th>Endpoint</th>
+            <th>Model</th><th>Count</th><th>OCR time</th><th>Seen before</th><th>Box</th></tr></thead>
+          <tbody id="eventsBody"></tbody>
         </table>
       </div>
-      <div class="footer-note">
-        Zero-secret invariant: audit logs never store raw matched strings, prompts,
-        or unredacted images.
-      </div>
+      <p class="muted">The audit log never stores matched strings, prompts or images.</p>
     </section>
   </div>
 
@@ -575,29 +221,80 @@ DASHBOARD_HTML = """<!doctype html>
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
 
+    const LABELS = {
+      AWS_KEY: "AWS key", OPENAI_KEY: "OpenAI key", ANTHROPIC_KEY: "Anthropic key",
+      GITHUB_TOKEN: "GitHub token", STRIPE_KEY: "Stripe key", SLACK_TOKEN: "Slack token",
+      GCP_KEY: "Google key", PRIVATE_KEY: "Private key", AUTH_TOKEN: "Auth token",
+      URL_CREDENTIAL: "Password in URL", GENERIC_SECRET: "Password or secret",
+      CREDIT_CARD: "Card number", EMAIL: "Email address", PHONE: "Phone number", SSN: "SSN",
+      DENY_KEYWORD: "Blocked keyword",
+    };
+    const label = (cat) => LABELS[cat] || cat;
+
     function renderBars(byCategory) {
       const entries = Object.entries(byCategory || {}).sort((a, b) => b[1] - a[1]);
-      document.getElementById("catMeta").textContent =
-        entries.length === 1 ? "1 category" : `${entries.length} categories`;
+      document.getElementById("catMeta").textContent = "All time";
       const container = document.getElementById("categoryBars");
       if (!entries.length) {
-        container.innerHTML =
-          '<div class="empty">No redactions recorded yet. ' +
-          'Send a request or run a local test.</div>';
+        container.innerHTML = '<div class="empty">Nothing caught yet.</div>';
         return;
       }
-      const maxVal = Math.max(...entries.map(([, v]) => v), 1);
+      const max = entries[0][1];
       container.innerHTML = entries
-        .map(([cat, count]) => {
-          const pct = Math.max(4, Math.round((count / maxVal) * 100));
-          return `
-            <div class="bar-row">
-              <span class="bar-label" title="${escapeHtml(cat)}">${escapeHtml(cat)}</span>
-              <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
-              <span class="bar-count">${count}</span>
-            </div>`;
+        .map(([cat, count]) => `
+          <div class="bar-row" title="${escapeHtml(cat)}: ${escapeHtml(count)}">
+            <span class="bar-label">${escapeHtml(label(cat))}</span>
+            <div><div class="bar-fill" style="width:${Math.max(2, (count / max) * 100)}%"></div></div>
+            <span class="bar-count">${escapeHtml(count)}</span>
+          </div>`)
+        .join("");
+    }
+
+    function renderDays(byDay) {
+      const entries = Object.entries(byDay || {});
+      if (!entries.length) return;
+      const max = Math.max(...entries.map(([, v]) => v), 1);
+      document.getElementById("dayBars").innerHTML = entries
+        .map(([day, n]) => {
+          const tip = `${day}: ${n} redaction${n === 1 ? "" : "s"}`;
+          const bar = n ? `<i style="height:${Math.max(2, (n / max) * 85)}%"></i>` : "";
+          // Label only the peak; every value is in the tooltip.
+          const peak = n === max ? `<b>${escapeHtml(n)}</b>` : "";
+          return `<div class="day" tabindex="0" title="${tip}" aria-label="${tip}">${peak}${bar}</div>`;
         })
         .join("");
+      document.getElementById("dayFirst").textContent = entries[0][0];
+      document.getElementById("dayLast").textContent = entries[entries.length - 1][0];
+    }
+
+    function renderStatus(p) {
+      if (!p) return;
+      let level = "good", icon = "✓", title = "Protecting screenshots and text";
+      const notes = [];
+      if (p.images === "off") {
+        level = "bad"; icon = "✕"; title = "Screenshots are NOT being redacted";
+        notes.push("Image redaction is off, so screenshots are forwarded as they are.");
+      } else if (p.images === "unavailable") {
+        level = "bad"; icon = "✕"; title = "The OCR worker is missing";
+        notes.push("Run scripts/install.sh to build it.");
+        notes.push(p.on_error === "block"
+          ? "Until then, requests with screenshots are refused."
+          : "Until then, screenshots are forwarded unredacted.");
+      } else if (p.images === "blocked") {
+        level = "warn"; icon = "!"; title = "Screenshots are refused";
+        notes.push("No OCR backend is configured, so requests with images are blocked.");
+      }
+      if (!p.text) notes.push("Text redaction is off.");
+      if (p.on_error === "passthrough") notes.push("If redaction fails, the original is sent.");
+      if (p.remote_images === "passthrough") notes.push("Remote image URLs are not inspected.");
+      if (level === "good" && notes.length) {
+        level = "warn"; icon = "!"; title = "Protection is reduced by your config";
+      }
+      if (!notes.length) notes.push("Anything that cannot be inspected is blocked.");
+      document.getElementById("status").dataset.level = level;
+      document.getElementById("statusIcon").textContent = icon;
+      document.getElementById("statusTitle").textContent = title;
+      document.getElementById("statusDetail").textContent = notes.join(" ");
     }
 
     function renderEvents(events) {
@@ -608,24 +305,21 @@ DASHBOARD_HTML = """<!doctype html>
       }
       body.innerHTML = events
         .map((ev) => {
-          const typeClass = ev.media_type === "image" ? "badge badge-img" : "badge";
-          const cacheCell = ev.cache_hit
-            ? '<span class="badge badge-hit">HIT</span>'
-            : '<span class="mono" style="color:var(--subtle)">miss</span>';
+          const cacheCell = ev.cache_hit ? "Yes" : "No";
           const bboxCell = ev.bbox ? `[${ev.bbox.join(", ")}]` : "—";
           const latCell =
             ev.media_type === "image" ? `${Number(ev.latency_ms).toFixed(1)} ms` : "—";
           return `
             <tr>
               <td class="mono">${escapeHtml(fmtTime(ev.timestamp))}</td>
-              <td><span class="mono">${escapeHtml(ev.category)}</span></td>
-              <td><span class="${typeClass}">${escapeHtml(ev.media_type)}</span></td>
+              <td>${escapeHtml(label(ev.category))}</td>
+              <td>${escapeHtml(ev.media_type)}</td>
               <td class="mono">${escapeHtml(ev.endpoint)}</td>
               <td class="mono">${escapeHtml(ev.model)}</td>
               <td class="mono">${escapeHtml(ev.count)}</td>
               <td class="mono">${latCell}</td>
               <td>${cacheCell}</td>
-              <td class="mono" style="color:var(--muted)">${escapeHtml(bboxCell)}</td>
+              <td class="mono">${escapeHtml(bboxCell)}</td>
             </tr>`;
         })
         .join("");
@@ -640,15 +334,22 @@ DASHBOARD_HTML = """<!doctype html>
         document.getElementById("kpiToday").textContent = s.redactions_today ?? 0;
         document.getElementById("kpiEvents").textContent = s.total_events ?? 0;
         document.getElementById("kpiLatency").textContent =
-          s.avg_latency_ms > 0 ? `${Number(s.avg_latency_ms).toFixed(1)} ms` : "—";
+          s.avg_latency_ms > 0 ? `${Number(s.avg_latency_ms).toFixed(0)} ms` : "—";
         document.getElementById("kpiCache").textContent =
           `${((s.cache_hit_rate ?? 0) * 100).toFixed(0)}%`;
+        renderStatus(data.protection);
+        renderDays(s.by_day);
         renderBars(s.by_category);
         renderEvents(data.recent_events || []);
         document.getElementById("lastUpdated").textContent =
           `Updated ${new Date().toLocaleTimeString()}`;
       } catch (err) {
         document.getElementById("lastUpdated").textContent = `Error: ${err.message}`;
+        renderStatus(null);
+        document.getElementById("status").dataset.level = "bad";
+        document.getElementById("statusIcon").textContent = "✕";
+        document.getElementById("statusTitle").textContent = "Cannot reach the proxy";
+        document.getElementById("statusDetail").textContent = "Is ghostglass serve still running?";
       }
     }
 
@@ -687,22 +388,24 @@ DASHBOARD_HTML = """<!doctype html>
             return;
           }
           document.getElementById("origImg").src = dataUrl;
-          document.getElementById("redImg").src =
-            `data:${payload.media_type};base64,${payload.redacted_base64}`;
-          const dims = `${payload.width}×${payload.height}`;
-          document.getElementById("origDims").textContent = dims;
-          document.getElementById("redDims").textContent = dims;
+          const redacted = `data:${payload.media_type};base64,${payload.redacted_base64}`;
+          document.getElementById("redImg").src = redacted;
+          document.getElementById("downloadLink").href = redacted;
+          // Open on what the model will see; the slider reveals the original.
+          document.getElementById("wipe").value = 0;
+          document.getElementById("compare").style.removeProperty("--wipe");
           previewGrid.classList.remove("hidden");
 
           const boxes = payload.boxes || [];
           labStatus.textContent =
             `Done in ${Number(payload.latency_ms).toFixed(1)} ms · ` +
-            `${boxes.length} region${boxes.length === 1 ? "" : "s"} redacted`;
+            `${boxes.length} region${boxes.length === 1 ? "" : "s"} redacted · ` +
+            `${payload.width}×${payload.height}, unchanged`;
           if (!boxes.length) {
             labTags.innerHTML = '<span class="tag tag-safe">No secrets detected</span>';
           } else {
             labTags.innerHTML = boxes
-              .map((b) => `<span class="tag">${escapeHtml(b.category)}</span>`)
+              .map((b) => `<span class="tag">${escapeHtml(label(b.category))}</span>`)
               .join("");
           }
         } catch (err) {
@@ -711,6 +414,10 @@ DASHBOARD_HTML = """<!doctype html>
       };
       reader.readAsDataURL(file);
     }
+
+    document.getElementById("wipe").addEventListener("input", (e) => {
+      document.getElementById("compare").style.setProperty("--wipe", `${e.target.value}%`);
+    });
 
     dropzone.addEventListener("click", () => fileInput.click());
     dropzone.addEventListener("keydown", (e) => {
