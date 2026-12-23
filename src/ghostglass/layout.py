@@ -7,6 +7,7 @@ import re
 from ghostglass.detector import (
     Finding,
     SecretDetector,
+    _merge_findings,
     is_secret_value,
     is_sensitive_key,
 )
@@ -113,6 +114,66 @@ def _wrapped_secrets(
             found[j].append(Finding(0, len(rest), f.category, f.rule_id))
 
 
+_TOKEN_RE = re.compile(r"\S+")
+_MAX_SPLIT_TOKENS = 4
+_SKIP_SPLIT_CATEGORIES = _UNWRAPPABLE | {"CREDIT_CARD", "PRIVATE_KEY"}
+_SKIP_SPLIT_RULES = frozenset({"kv_sensitive_heuristic", "pem_private_key"})
+
+
+def _join_tokens_with_map(tokens: list[re.Match[str]]) -> tuple[str, list[int]]:
+    parts: list[str] = []
+    pos_map: list[int] = []
+    for tok in tokens:
+        parts.append(tok.group())
+        pos_map.extend(range(tok.start(), tok.end()))
+    return "".join(parts), pos_map
+
+
+def _split_tokens(
+    lines: list[OCRLine], found: list[list[Finding]], detector: SecretDetector
+) -> None:
+    """Rejoin tokens on one OCR line when Vision inserts a spurious space."""
+    for i, line in enumerate(lines):
+        tokens = list(_TOKEN_RE.finditer(line.text))
+        if len(tokens) < 2:
+            continue
+        existing = found[i]
+        covered: list[tuple[int, int]] = [
+            (f.start, f.end)
+            for f in existing
+            if f.rule_id not in _SKIP_SPLIT_RULES and f.category not in _SKIP_SPLIT_CATEGORIES
+        ]
+        added = False
+        for start_tok in range(len(tokens) - 1):
+            tok_start = tokens[start_tok].start()
+            tok_end = tokens[start_tok].end()
+            if any(s <= tok_start and tok_end <= e for s, e in covered):
+                continue
+            max_end = min(len(tokens), start_tok + _MAX_SPLIT_TOKENS)
+            for end_tok in range(start_tok + 2, max_end + 1):
+                joined, pos_map = _join_tokens_with_map(tokens[start_tok:end_tok])
+                matched_here = False
+                for f in detector.detect(joined):
+                    if f.category in _SKIP_SPLIT_CATEGORIES or f.rule_id in _SKIP_SPLIT_RULES:
+                        continue
+                    orig_start = pos_map[f.start]
+                    orig_end = pos_map[f.end - 1] + 1
+                    if not any(c.isspace() for c in line.text[orig_start:orig_end]):
+                        continue
+                    if any(s <= orig_start and orig_end <= e for s, e in covered):
+                        continue
+                    existing.append(
+                        Finding(orig_start, orig_end, f.category, f.rule_id, f.confidence)
+                    )
+                    covered.append((orig_start, orig_end))
+                    matched_here = True
+                    added = True
+                if matched_here:
+                    break
+        if added:
+            found[i] = _merge_findings(existing)
+
+
 def find_in_lines(
     lines: list[OCRLine], detector: SecretDetector
 ) -> list[tuple[OCRLine, list[Finding]]]:
@@ -120,5 +181,6 @@ def find_in_lines(
     found = [detector.detect(line.text) for line in lines]
     _private_key_lines(lines, found)
     _labelled_values(lines, found)
+    _split_tokens(lines, found, detector)
     _wrapped_secrets(lines, found, detector)
     return list(zip(lines, found, strict=True))

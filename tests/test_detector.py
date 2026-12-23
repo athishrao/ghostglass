@@ -6,6 +6,8 @@ import pytest
 
 from ghostglass.config import RulesConfig
 from ghostglass.detector import SecretDetector, shannon_entropy
+from ghostglass.layout import find_in_lines
+from ghostglass.ocr.base import NormalizedBBox, OCRLine
 from ghostglass.text_scrubber import TextScrubber
 
 
@@ -168,3 +170,46 @@ def test_secret_in_common_formats_is_fully_redacted(text: str, secret: str) -> N
 )
 def test_ordinary_code_and_text_is_left_alone(text: str) -> None:
     assert _scrubbed(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_cat", "expected_span"),
+    [
+        (
+            "$ export GITHUB_TOKEN=ghp_AbCdEfGhIjK LMnOpQrStUvWxYz1234567890",
+            "GITHUB_TOKEN",
+            "ghp_AbCdEfGhIjK LMnOpQrStUvWxYz1234567890",
+        ),
+        ("AKIA IOSF ODNN7EXAMPLE", "AWS_KEY", "AKIA IOSF ODNN7EXAMPLE"),
+        (
+            "prefix ghp_AbCdEfGhIjK LMnOpQrStUvWxYz1234567890",
+            "GITHUB_TOKEN",
+            "ghp_AbCdEfGhIjK LMnOpQrStUvWxYz1234567890",
+        ),
+        (
+            "ghp_AbCdEfGhIjK LMnOpQrStUvWxYz1234567890 done",
+            "GITHUB_TOKEN",
+            "ghp_AbCdEfGhIjK LMnOpQrStUvWxYz1234567890",
+        ),
+        (
+            "ghp_AbCdEfGhIjKLMnOpQrStUvWxYz1234567890 done",
+            "GITHUB_TOKEN",
+            "ghp_AbCdEfGhIjKLMnOpQrStUvWxYz1234567890",
+        ),
+    ],
+)
+def test_split_token_rejoined_on_ocr_line(
+    text: str, expected_cat: str, expected_span: str
+) -> None:
+    line = OCRLine(text=text, confidence=1.0, bbox=NormalizedBBox(0.0, 0.5, 0.8, 0.05))
+    [(_, findings)] = find_in_lines([line], SecretDetector())
+    assert len(findings) == 1
+    assert findings[0].category == expected_cat
+    assert text[findings[0].start : findings[0].end] == expected_span
+
+
+def test_split_token_does_not_expand_generic_kv() -> None:
+    text = "PASSWORD=secretvalue trailing"
+    line = OCRLine(text=text, confidence=1.0, bbox=NormalizedBBox(0.0, 0.5, 0.8, 0.05))
+    [(_, findings)] = find_in_lines([line], SecretDetector())
+    assert [text[f.start : f.end] for f in findings] == ["secretvalue"]

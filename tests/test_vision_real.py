@@ -74,3 +74,23 @@ def test_every_fixture_secret_category_is_found(redactor: ImageRedactor) -> None
         result = redactor.redact_bytes((ROOT / "fixtures" / entry["file"]).read_bytes())
         print(entry["file"], len(result.boxes), len(entry["expected_secrets"]))
         assert len(result.boxes) >= len(entry["expected_secrets"]), entry["file"]
+
+
+def test_redacted_fixtures_leak_no_secret_fragments(redactor: ImageRedactor) -> None:
+    for entry in json.loads((ROOT / "fixtures" / "manifest.json").read_text()):
+        raw = (ROOT / "fixtures" / entry["file"]).read_bytes()
+        result = redactor.redact_bytes(raw)
+        reread = redactor.ocr_backend.recognize(
+            result.image_bytes, recognition_level="accurate", timeout_seconds=30.0
+        )
+        visible = " ".join(line.text for line in reread.lines).lower()
+        for secret in entry["expected_secrets"]:
+            compact = "".join(secret["value"].split()).lower()
+            chunks = {compact[i : i + 8] for i in range(max(1, len(compact) - 7))}
+            compact_visible = "".join(visible.split())
+            leaked = [c for c in chunks if len(c) >= 8 and c in compact_visible]
+            assert not leaked, f"{entry['file']} leaked {secret['category']}: {leaked}"
+            if len(compact) < 8:
+                assert compact not in compact_visible, (
+                    f"{entry['file']} leaked {secret['category']}"
+                )
