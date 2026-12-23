@@ -28,14 +28,18 @@ def _whole_line(line: OCRLine, category: str, rule_id: str) -> Finding:
 
 def _private_key_lines(lines: list[OCRLine], found: list[list[Finding]]) -> None:
     order = _top_down(lines)
+    consumed: set[int] = set()
     for pos, i in enumerate(order):
+        if i in consumed:
+            continue
         header = next((f for f in found[i] if f.category == "PRIVATE_KEY"), None)
         if header is None or "END " in lines[i].text[header.start :]:
             continue
         for j in order[pos + 1 :]:
-            if not _overlaps_horizontally(lines[i], lines[j]):
+            if j in consumed or not _overlaps_horizontally(lines[i], lines[j]):
                 continue
             found[j] = [_whole_line(lines[j], "PRIVATE_KEY", "pem_private_key")]
+            consumed.add(j)
             if "END " in lines[j].text:
                 break
 

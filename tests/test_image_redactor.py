@@ -171,6 +171,16 @@ def test_private_key_block_is_painted_across_lines() -> None:
     assert _boxed_rows(lines) == {0, 1, 2, 3}
 
 
+def test_private_key_body_does_not_cascade_into_wider_column() -> None:
+    lines = [
+        _line("-----BEGIN RSA PRIVATE KEY-----", 0, x=0.05, width=0.3),
+        _line("MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn", 1, x=0.05, width=0.5),
+        _line("-----END RSA PRIVATE KEY-----", 2, x=0.05, width=0.3),
+        _line("Unrelated sidebar text", 3, x=0.45, width=0.3),
+    ]
+    assert _boxed_rows(lines) == {0, 1, 2}
+
+
 def _encoded(mode: str, fmt: str, **save: object) -> bytes:
     buf = io.BytesIO()
     Image.new(mode, (800, 400)).save(buf, fmt, **save)
