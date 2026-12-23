@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from ghostglass.detector import Finding, SecretDetector
 from ghostglass.layout import find_in_lines
 from ghostglass.ocr.base import NormalizedBBox, OCRBackend, OCRError, OCRLine
+from ghostglass.runtime_policy import RuntimePolicy
 
 
 class RedactionError(RuntimeError):
@@ -201,6 +202,7 @@ class ImageRedactor:
         on_error: Literal["block", "passthrough"] = "block",
         recognition_level: str = "accurate",
         timeout_seconds: float = 5.0,
+        runtime_policy: RuntimePolicy | None = None,
     ) -> None:
         self.ocr_backend = ocr_backend
         self.detector = detector or SecretDetector()
@@ -209,6 +211,7 @@ class ImageRedactor:
         self.on_error = on_error
         self.recognition_level = recognition_level
         self.timeout_seconds = timeout_seconds
+        self.runtime_policy = runtime_policy
         self._cache: OrderedDict[str, ImageRedactionResult] = OrderedDict()
         self._cache_lock = threading.Lock()
 
@@ -239,6 +242,17 @@ class ImageRedactor:
         """Redact secrets in raw image bytes and return an ImageRedactionResult."""
         start_ns = time.perf_counter_ns()
         digest = hashlib.sha256(raw_bytes).hexdigest()
+        if self.runtime_policy is not None and self.runtime_policy.consume_allow_once(digest):
+            elapsed_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
+            return ImageRedactionResult(
+                image_bytes=raw_bytes,
+                media_type=media_type_hint or "application/octet-stream",
+                width=0,
+                height=0,
+                boxes=[],
+                latency_ms=elapsed_ms,
+                cache_hit=False,
+            )
         cached = self._cache_get(digest)
         if cached is not None:
             elapsed_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
@@ -272,6 +286,12 @@ class ImageRedactor:
                     latency_ms=elapsed_ms,
                     cache_hit=False,
                 )
+            if self.runtime_policy is not None:
+                self.runtime_policy.record_pending(
+                    sha256=digest,
+                    kind="image",
+                    reason="blocked_decode",
+                )
             raise RedactionError(f"Failed to decode image ({type(exc).__name__})") from exc
 
         target_format, default_media_type = _format_to_media_type(source_format)
@@ -299,6 +319,12 @@ class ImageRedactor:
                     latency_ms=elapsed_ms,
                     cache_hit=False,
                 )
+            if self.runtime_policy is not None:
+                self.runtime_policy.record_pending(
+                    sha256=digest,
+                    kind="image",
+                    reason="blocked_ocr",
+                )
             raise RedactionError(f"OCR backend error: {exc}") from exc
 
         raw_boxes: list[RedactedBox] = []
@@ -316,6 +342,13 @@ class ImageRedactor:
 
         merged_boxes = _merge_boxes(raw_boxes)
         if merged_boxes:
+            if self.runtime_policy is not None:
+                self.runtime_policy.record_pending(
+                    sha256=digest,
+                    kind="image",
+                    reason="redacted",
+                    categories=[b.category for b in merged_boxes],
+                )
             redacted_img = _paint_boxes(normalized_img, merged_boxes)
             output_bytes = _encode_image(redacted_img, target_format)
             # The output format can differ from the input's (GIF becomes PNG).

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import secrets
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Request, Response, WebSocket
@@ -25,6 +28,7 @@ from ghostglass.image_redactor import ImageRedactor, RedactionError
 from ghostglass.ocr.base import OCRBackend
 from ghostglass.ocr.vision_client import VisionOCRClient
 from ghostglass.payload_walker import PayloadWalker
+from ghostglass.runtime_policy import RuntimePolicy
 from ghostglass.text_scrubber import TextScrubber
 
 _ICON_BYTES = (Path(__file__).resolve().parent / "assets" / "icon.png").read_bytes()
@@ -102,6 +106,7 @@ def create_app(
     transport: httpx.AsyncBaseTransport | None = None,
     protection: Callable[[], dict[str, Any]] | None = None,
     gemini_live: GeminiLiveProxy | None = None,
+    runtime_policy: RuntimePolicy | None = None,
 ) -> FastAPI:
     """Build the GhostGlass FastAPI application.
 
@@ -112,6 +117,26 @@ def create_app(
     """
     cfg = config or GhostGlassConfig()
     hook = process_request or noop_process_request
+    policy = runtime_policy or RuntimePolicy()
+
+    def _check_settings_auth(request: Request) -> JSONResponse | None:
+        origin = request.headers.get("origin")
+        if origin:
+            origin_host = urlsplit(origin).hostname
+            if origin_host not in {"127.0.0.1", "localhost", "::1"}:
+                return JSONResponse(
+                    status_code=403,
+                    content={"error": {"message": "Cross-origin settings change rejected"}},
+                )
+        provided = request.headers.get("x-ghostglass-token") or request.cookies.get(
+            "ghostglass_control"
+        )
+        if not provided or not secrets.compare_digest(provided, policy.control_token):
+            return JSONResponse(
+                status_code=403,
+                content={"error": {"message": "Missing or invalid GhostGlass control token"}},
+            )
+        return None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -166,7 +191,87 @@ def create_app(
             data["protection"] = protection()
         if gemini_live is not None:
             data["gemini_live"] = gemini_live.stats.snapshot()
+        data["runtime_policy"] = policy.snapshot()
         return JSONResponse(data)
+
+    @app.get("/api/settings")
+    async def settings_state() -> JSONResponse:
+        return JSONResponse(policy.snapshot())
+
+    @app.post("/api/settings/pause")
+    async def settings_pause(request: Request) -> JSONResponse:
+        denied = _check_settings_auth(request)
+        if denied is not None:
+            return denied
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": "Request body must be a JSON object"}},
+            )
+        if body.get("next_request_only"):
+            snap = policy.pause_next_request()
+            logger.warning("GhostGlass paused for next request only")
+            return JSONResponse(snap)
+        duration = body.get("duration_seconds")
+        if not isinstance(duration, (int, float)) or duration <= 0:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": {
+                        "message": "Provide positive duration_seconds or next_request_only"
+                    }
+                },
+            )
+        snap = policy.pause(float(duration))
+        logger.warning("GhostGlass paused for %ss", snap["remaining_seconds"])
+        return JSONResponse(snap)
+
+    @app.post("/api/settings/resume")
+    async def settings_resume(request: Request) -> JSONResponse:
+        denied = _check_settings_auth(request)
+        if denied is not None:
+            return denied
+        snap = policy.resume()
+        logger.info("GhostGlass resumed enforcing")
+        return JSONResponse(snap)
+
+    @app.get("/api/settings/pending")
+    async def settings_pending() -> JSONResponse:
+        return JSONResponse({"items": policy.list_pending()})
+
+    @app.post("/api/settings/allow-once/{item_id}")
+    async def settings_allow_once(item_id: str, request: Request) -> JSONResponse:
+        denied = _check_settings_auth(request)
+        if denied is not None:
+            return denied
+        allowed = policy.allow_once(item_id)
+        if allowed is None:
+            return JSONResponse(
+                status_code=404,
+                content={"error": {"message": "Pending item not found or expired"}},
+            )
+        logger.warning(
+            "GhostGlass allow-once granted for %s (%s)",
+            allowed["kind"],
+            allowed["sha256_prefix"],
+        )
+        return JSONResponse(allowed)
+
+    @app.delete("/api/settings/pending/{item_id}")
+    async def settings_dismiss_pending(item_id: str, request: Request) -> JSONResponse:
+        denied = _check_settings_auth(request)
+        if denied is not None:
+            return denied
+        if not policy.dismiss_pending(item_id):
+            return JSONResponse(
+                status_code=404,
+                content={"error": {"message": "Pending item not found or expired"}},
+            )
+        return JSONResponse({"dismissed": True})
 
     @app.post("/api/dashboard/test-image")
     async def dashboard_test_image(request: Request) -> JSONResponse:
@@ -231,24 +336,39 @@ def create_app(
                 content={"error": {"message": "Request JSON root must be an object"}},
             )
 
-        try:
-            processed_payload = await hook(route_path, payload)
-        except RedactionError as exc:
-            logger.warning("Blocked request on %s (%s)", route_path, type(exc).__name__)
-            return JSONResponse(
-                status_code=422,
-                content={"error": {"message": "Request blocked by redaction policy"}},
-            )
-        except Exception as exc:
-            # Never log request payloads or exception contents that may carry secrets.
-            logger.error("Redaction hook failed on %s (%s)", route_path, type(exc).__name__)
-            if cfg.redaction.on_error == "passthrough":
+        if policy.should_bypass():
+            logger.warning("Bypassed redaction on %s (runtime policy paused)", route_path)
+            processed_payload = payload
+        else:
+            body_digest = hashlib.sha256(raw_body).hexdigest()
+            if policy.consume_allow_once(body_digest):
+                logger.warning("Allowed request once on %s (%s)", route_path, body_digest[:12])
                 processed_payload = payload
             else:
-                return JSONResponse(
-                    status_code=502,
-                    content={"error": {"message": "Redaction processing failed"}},
-                )
+                try:
+                    processed_payload = await hook(route_path, payload)
+                except RedactionError as exc:
+                    policy.record_pending(
+                        sha256=body_digest,
+                        kind="request",
+                        reason="blocked_policy",
+                        route=route_path,
+                    )
+                    logger.warning("Blocked request on %s (%s)", route_path, type(exc).__name__)
+                    return JSONResponse(
+                        status_code=422,
+                        content={"error": {"message": "Request blocked by redaction policy"}},
+                    )
+                except Exception as exc:
+                    # Never log request payloads or exception contents that may carry secrets.
+                    logger.error("Redaction hook failed on %s (%s)", route_path, type(exc).__name__)
+                    if cfg.redaction.on_error == "passthrough":
+                        processed_payload = payload
+                    else:
+                        return JSONResponse(
+                            status_code=502,
+                            content={"error": {"message": "Redaction processing failed"}},
+                        )
 
         base_url = cfg.upstreams.resolve_base_url(route_path)
         upstream_url = f"{base_url}{route_path}"
@@ -398,6 +518,7 @@ def build_wired_app(
 ) -> FastAPI:
     """Create a fully wired GhostGlass proxy app with detector, redactor, walker, and audit log."""
     cfg = config or GhostGlassConfig()
+    policy = RuntimePolicy()
     detector = SecretDetector(cfg.rules)
     text_scrubber = TextScrubber(detector)
 
@@ -418,6 +539,7 @@ def build_wired_app(
             on_error=cfg.redaction.on_error,
             recognition_level=cfg.ocr.recognition_level,
             timeout_seconds=cfg.ocr.timeout_seconds,
+            runtime_policy=policy,
         )
         if backend is not None
         else None
@@ -484,4 +606,5 @@ def build_wired_app(
         transport=transport,
         protection=_protection,
         gemini_live=gemini_live,
+        runtime_policy=policy,
     )
